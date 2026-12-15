@@ -1060,6 +1060,23 @@ mod tests {
     }
 
     #[test]
+    fn flush_into_appends_to_the_buffer_and_leaves_nothing_pending() {
+        let m = Map::new(4);
+        let mut region = m.arm(8);
+        let mut out = vec![r(1000, 4)];
+        m.write(10, 1);
+        region.flush_into(&mut out);
+        assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
+        // Nothing is left pending: an unchanged region appends nothing, and `flush` is empty.
+        region.flush_into(&mut out);
+        assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
+        assert_eq!(region.flush(), vec![]);
+        // The page was re-armed, so a later write is seen.
+        m.write(20, 2);
+        assert_eq!(region.flush(), vec![r(20, 1)]);
+    }
+
+    #[test]
     fn disarm_makes_the_pages_writable() {
         let m = Map::new(2);
         let region = m.arm(4);
