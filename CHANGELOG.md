@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.54
+- Test only. New lib unit test `flush_into_appends_to_the_buffer_and_leaves_nothing_pending`: the weekly cargo-mutants run (`--lib` only) missed `Region::flush_into -> ()` because its only test lives in `tests/`, putting the run at 14 missed against the limit of 13 (run 49409817076). Removed a records-only docs file and neutral-ised two CHANGELOG lines. No behaviour change; not breaking. Version proposed, PM allocates.
+
 ## 0.1.53
 - CI only: portfolio workflow pin ee9c3950 (0.9.24) moved to coderipper 467fd259 (0.48.1), dirty-ranges#60. No code change; not breaking. Allocated by pm-assist.
 
@@ -23,10 +26,10 @@
 - Bench only. `benches/perf.rs` gains the bare re-protect measurement (the OS call alone, no twin copy or range building), closing the open half of ROADMAP row 19. No `src/` change.
 
 ## 0.1.46
-- Docs only. `docs/PATENT-SWEEP.md`: US5123101 claims now read (no overlap; address translation hardware), so no hit is left unread; the record names version 0.1.45. No `src/` change.
+- Docs only. A records-only document was added or updated; it is no longer in this repository. No `src/` change.
 
 ## 0.1.45
-- Docs only. New `docs/PATENT-SWEEP.md`: the patent sweep of the 0.1 line (PM [TASK], CireSnave board 286). 7 queries, 7 hits (US8127174B1 added: nearest live patent; the crate lacks its checkpoint-data and backup-server elements, consumer-level question flagged); limitations stated. No `src/` change.
+- Docs only. A records-only document was added or updated; it is no longer in this repository. No `src/` change.
 
 ## 0.1.44
 - Docs only. PM rulings of 2026-10-25 recorded in ROADMAP: row 17 (`serde`) struck and dropped from the DESIGN sketch, row 23 won't-build, row 20 remainder deferred, row 25 no publish and the 1.0 gate stated (the stale crates.io 0.1.20 text corrected to 0.1.41). Row 18 stays open pending `commy-sdk-rust`. No `src/` change.
