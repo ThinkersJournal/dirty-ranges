@@ -3,12 +3,19 @@ name: macOS hang hunt
 # Manual only. Runs the whole conformance suite (with the controls compiled in) over and over on a macOS
 # runner and stops at the first failure, so a rare hang (seen once: run 39287647738,
 # `flush_without_reprotect_loses_updates_control`) comes with `sample` stacks of the hung child.
+# Two variants per OS. `excluded`: the blocked-signal case is skipped (it hangs to its 90 s limit on every macOS
+# round, ROADMAP row 27, so a round takes two minutes with it), which makes rounds fast. A clean count there
+# says NOTHING about a run that includes the case: the #55 sightings may involve the hanging write path.
+# `included`: the real test set, fewer rounds. Gate 5 is read on `included`.
 
 on:
   workflow_dispatch:
     inputs:
       rounds:
         description: How many times to run the suite
+        default: "100"
+      rounds_included:
+        description: How many times to run the suite with the blocked-signal case (about two minutes a round)
         default: "40"
 
 permissions:
@@ -19,9 +26,14 @@ env:
 
 jobs:
   hunt:
-    name: conformance rounds (macos-latest)
-    runs-on: macos-latest
-    timeout-minutes: 120
+    name: conformance rounds (${{ matrix.os }}, blocked-signal test ${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+        variant: [excluded, included]
+    timeout-minutes: 150
     env:
       RUSTFLAGS: --cfg dirty_ranges_conformance
     steps:
@@ -31,9 +43,13 @@ jobs:
           toolchain: stable
       - name: Run the suite until it fails
         env:
-          ROUNDS: ${{ inputs.rounds }}
+          VARIANT: ${{ matrix.variant }}
+          ROUNDS: ${{ matrix.variant == 'included' && inputs.rounds_included || inputs.rounds }}
         run: |
+          skip=""
+          if [ "$VARIANT" = excluded ]; then skip="--skip a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal"; fi
+          echo "variant: blocked-signal test $VARIANT; rounds $ROUNDS"
           for i in $(seq 1 "$ROUNDS"); do
-            echo "=== round $i ==="
-            cargo test --test conformance --test conformance_children --test conformance_alloc -- --nocapture || { echo "FAILED in round $i"; exit 1; }
+            echo "=== round $i ($VARIANT) ==="
+            cargo test --test conformance --test conformance_children --test conformance_alloc -- --nocapture $skip || { echo "FAILED in round $i"; exit 1; }
           done
