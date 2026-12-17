@@ -152,13 +152,11 @@ pub fn os_protection(addr: usize) -> String {
             let (Some(range), Some(perms)) = (it.next(), it.next()) else {
                 continue;
             };
-            if let Some((a, b)) = range.split_once('-') {
-                if let (Ok(a), Ok(b)) = (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16))
-                {
-                    if (a..b).contains(&addr) {
-                        return perms.to_string();
-                    }
-                }
+            if let Some((a, b)) = range.split_once('-')
+                && let (Ok(a), Ok(b)) = (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16))
+                && (a..b).contains(&addr)
+            {
+                return perms.to_string();
             }
         }
         "not in /proc/self/maps".to_string()
