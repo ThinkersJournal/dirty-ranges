@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.57
+
+- Docs only: README table cell for `i686-unknown-linux-gnu` read RED; it has been green since 0.1.50 (typed skip of the map-count cases on 32-bit). Version proposed, PM allocates; not breaking.
+
 ## 0.1.56
 
 - CI: the `deny` job's cargo-deny action is repinned to the composite action's fixed defaults (`--all-features`, the Docker action's argument order).
