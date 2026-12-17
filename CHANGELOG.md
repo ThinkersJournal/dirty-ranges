@@ -2,7 +2,7 @@
 
 ## 0.1.59
 
-- Docs only: ROADMAP row 7 records that the 0.0.4, 0.1.3 and 0.1.21 mutation counts do not state `--jobs` or the target dir (local runs: default per-worktree target; CI weekly: `-j 1`). Not breaking. Version proposed, PM allocates.
+- Docs only: ROADMAP row 7 records that the 0.0.4, 0.1.3 and 0.1.21 mutation counts do not state `--jobs` or the target dir (local runs: default per-worktree target; CI weekly: `-j 1`). CI only: `macos-hang-hunt.yml` skips the blocked-signal case (it hangs to its 90 s limit every round, so 100 rounds missed the 120-minute timeout, run 50142938174) and also runs on `macos-15-intel`. Not breaking. Version proposed, PM allocates.
 
 ## 0.1.58
 

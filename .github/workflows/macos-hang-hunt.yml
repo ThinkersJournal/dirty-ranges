@@ -3,6 +3,8 @@ name: macOS hang hunt
 # Manual only. Runs the whole conformance suite (with the controls compiled in) over and over on a macOS
 # runner and stops at the first failure, so a rare hang (seen once: run 39287647738,
 # `flush_without_reprotect_loses_updates_control`) comes with `sample` stacks of the hung child.
+# The blocked-signal case is skipped: it hangs to its 90 s limit on every macOS round (macos-blocked-signal.yml
+# measures it), which made a round take two minutes, so 100 rounds missed the job timeout.
 
 on:
   workflow_dispatch:
@@ -19,8 +21,12 @@ env:
 
 jobs:
   hunt:
-    name: conformance rounds (macos-latest)
-    runs-on: macos-latest
+    name: conformance rounds (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
     timeout-minutes: 120
     env:
       RUSTFLAGS: --cfg dirty_ranges_conformance
@@ -35,5 +41,5 @@ jobs:
         run: |
           for i in $(seq 1 "$ROUNDS"); do
             echo "=== round $i ==="
-            cargo test --test conformance --test conformance_children --test conformance_alloc -- --nocapture || { echo "FAILED in round $i"; exit 1; }
+            cargo test --test conformance --test conformance_children --test conformance_alloc -- --nocapture --skip a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal || { echo "FAILED in round $i"; exit 1; }
           done
