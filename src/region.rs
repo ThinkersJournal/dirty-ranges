@@ -212,6 +212,8 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
     }
     let pi = (addr - inner.base) / inner.page;
     let state = &inner.state[pi];
+    #[cfg(dirty_ranges_conformance)]
+    crate::conformance_hooks::bump(&crate::conformance_hooks::FAULTS, pi);
     // Conformance builds only: turn a handler livelock (ROADMAP #55, macOS control hang) into a loud abort that
     // names the page and state, so a hang reports who loops. Not async-signal-safe (eprintln): diagnostic only.
     #[cfg(dirty_ranges_conformance)]
@@ -242,6 +244,8 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
                     return Some(Fault::Fatal);
                 }
                 state.finish_capture();
+                #[cfg(dirty_ranges_conformance)]
+                crate::conformance_hooks::bump(&crate::conformance_hooks::CAPTURES, pi);
                 return Some(Fault::Resume);
             }
             // Another thread is capturing or the flusher is snapshotting: wait without a lock.
@@ -262,7 +266,11 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
                 std::hint::spin_loop()
             }
             // Already writable: another thread won the race.
-            State::Dirty => return Some(Fault::Resume),
+            State::Dirty => {
+                #[cfg(dirty_ranges_conformance)]
+                crate::conformance_hooks::bump(&crate::conformance_hooks::DIRTY_RESUMES, pi);
+                return Some(Fault::Resume);
+            }
         }
     }
 }
@@ -623,6 +631,30 @@ impl Region {
         self.pending.clear(); // keeps the capacity for the next flush
     }
 
+    /// Per-page state and handler counters, for the hang diagnostic of ROADMAP row 55 (conformance builds only).
+    /// Reads atomics; not for use while a flush runs on another thread.
+    #[cfg(dirty_ranges_conformance)]
+    #[doc(hidden)]
+    pub fn diag_dump(&self) -> String {
+        use crate::conformance_hooks::{CAPTURES, CLAIMS, DIAG_PAGES, DIRTY_RESUMES, FAULTS};
+        let inner = self.inner();
+        let mut s = String::new();
+        for p in 0..inner.armed.min(DIAG_PAGES) {
+            s.push_str(&format!(
+                "  page {p}: state {:?} valid {} current {} scanned {} faults {} captures {} dirty_resumes {} claims {}\n",
+                inner.state[p].load(),
+                inner.valid[p].load(Ordering::Acquire),
+                inner.current[p].load(Ordering::Acquire),
+                self.scanned[p],
+                FAULTS[p].load(Ordering::Relaxed),
+                CAPTURES[p].load(Ordering::Relaxed),
+                DIRTY_RESUMES[p].load(Ordering::Relaxed),
+                CLAIMS[p].load(Ordering::Relaxed),
+            ));
+        }
+        s
+    }
+
     /// The flush proper: leaves the sorted, coalesced ranges in `self.pending`.
     fn flush_pending(&mut self) {
         // SAFETY: allocated in `arm`, freed only in `Drop`; a separate borrow so `self.dirty` stays usable.
@@ -633,6 +665,8 @@ impl Region {
         for p in 0..inner.armed {
             // A scanned page is always claimed: it is compared like a dirty one, but never re-protected.
             if self.scanned[p] || inner.state[p].begin_flush() {
+                #[cfg(dirty_ranges_conformance)]
+                crate::conformance_hooks::bump(&crate::conformance_hooks::CLAIMS, p);
                 self.dirty.push(p); // capacity was reserved in `arm`
             }
         }

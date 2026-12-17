@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.58
+
+- Test and diagnostic only (conformance builds, `--cfg dirty_ranges_conformance`; no change to a normal build). ROADMAP row 55 (macOS `flush_without_reprotect_loses_updates_control` hang), fourth diagnostic: per-page handler counters (faults, captures, dirty-resumes, flush claims) and a watchdog in `hammer_the_flush_window` that, when a round runs 20 s past its length, prints each writer's stores begun and current offset, each page's Region state beside the protection the OS reports for it (macOS `mach_vm_region`, Linux `/proc/self/maps`), then aborts. Not breaking. Version proposed, PM allocates (0.1.57 is #64).
+
 ## 0.1.57
 
 - Docs only: README table cell for `i686-unknown-linux-gnu` read RED; it has been green since 0.1.50 (typed skip of the map-count cases on 32-bit). Version proposed, PM allocates; not breaking.
