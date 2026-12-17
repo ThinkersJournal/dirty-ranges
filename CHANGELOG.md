@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.55
+
+- CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
+
 ## 0.1.54
 - Test only. New lib unit test `flush_into_appends_to_the_buffer_and_leaves_nothing_pending`: the weekly cargo-mutants run (`--lib` only) missed `Region::flush_into -> ()` because its only test lives in `tests/`, putting the run at 14 missed against the limit of 13 (run 49409817076). Removed a records-only docs file and neutral-ised two CHANGELOG lines. No behaviour change; not breaking. Version proposed, PM allocates.
 
