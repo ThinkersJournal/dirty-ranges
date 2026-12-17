@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.59
+
+- Docs only: ROADMAP row 7 records that the 0.0.4, 0.1.3 and 0.1.21 mutation counts do not state `--jobs` or the target dir (local runs: default per-worktree target; CI weekly: `-j 1`). Not breaking. Version proposed, PM allocates.
+
 ## 0.1.58
 
 - Test and diagnostic only (conformance builds, `--cfg dirty_ranges_conformance`; no change to a normal build). ROADMAP row 55 (macOS `flush_without_reprotect_loses_updates_control` hang), fourth diagnostic: per-page handler counters (faults, captures, dirty-resumes, flush claims) and a watchdog in `hammer_the_flush_window` that, when a round runs 20 s past its length, prints each writer's stores begun and current offset, each page's Region state beside the protection the OS reports for it (macOS `mach_vm_region`, Linux `/proc/self/maps`), then aborts. Not breaking. Version proposed, PM allocates (0.1.57 is #64).
