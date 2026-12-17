@@ -93,6 +93,83 @@ impl Drop for Mapped {
     }
 }
 
+/// What the OS says the protection of the page at `addr` is right now (ROADMAP row 55 diagnostic): `rwx`-style,
+/// or why it is unknown. macOS asks the Mach VM, Linux reads `/proc/self/maps`; elsewhere it is unknown.
+pub fn os_protection(addr: usize) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            static mach_task_self_: u32;
+            fn mach_vm_region(
+                target: u32,
+                address: *mut u64,
+                size: *mut u64,
+                flavor: i32,
+                info: *mut i32,
+                count: *mut u32,
+                object_name: *mut u32,
+            ) -> i32;
+        }
+        let mut address = addr as u64;
+        let mut size = 0u64;
+        let mut info = [0i32; 16];
+        let mut count = 9u32; // VM_REGION_BASIC_INFO_COUNT_64
+        let mut object = 0u32;
+        // SAFETY: plain out-parameters of the right shape (`vm_region_basic_info_64`, flavor 9).
+        let kr = unsafe {
+            mach_vm_region(
+                mach_task_self_,
+                &mut address,
+                &mut size,
+                9,
+                info.as_mut_ptr(),
+                &mut count,
+                &mut object,
+            )
+        };
+        if kr != 0 {
+            return format!("mach_vm_region failed ({kr})");
+        }
+        if address > addr as u64 {
+            return "unmapped".to_string();
+        }
+        let (p, m) = (info[0], info[1]);
+        let bits = |v: i32| {
+            format!(
+                "{}{}{}",
+                if v & 1 != 0 { 'r' } else { '-' },
+                if v & 2 != 0 { 'w' } else { '-' },
+                if v & 4 != 0 { 'x' } else { '-' }
+            )
+        };
+        format!("{} (max {})", bits(p), bits(m))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        for line in maps.lines() {
+            let mut it = line.split_whitespace();
+            let (Some(range), Some(perms)) = (it.next(), it.next()) else {
+                continue;
+            };
+            if let Some((a, b)) = range.split_once('-') {
+                if let (Ok(a), Ok(b)) = (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16))
+                {
+                    if (a..b).contains(&addr) {
+                        return perms.to_string();
+                    }
+                }
+            }
+        }
+        "not in /proc/self/maps".to_string()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = addr;
+        "unknown on this OS".to_string()
+    }
+}
+
 /// Copy the live bytes at `ranges` into `mirror`. After the writers stop and one final flush, `mirror`
 /// equals the live bytes exactly when no write was missed.
 pub fn apply(mirror: &mut [u8], live: &[u8], ranges: &[Range]) {

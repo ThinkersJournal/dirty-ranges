@@ -106,25 +106,87 @@ fn pool_exhaustion_leaves_the_rest_to_the_caller_and_a_scan_converges() {
 /// reported. That is sound without reading values out of the flush: before the round a byte held an earlier
 /// value, so a byte that now holds this round's value did change, and a change that went unreported is a
 /// lost update. Returns whether no update was lost, and how many flushes ran while the writers were still storing.
+/// One writer's progress word for the hang diagnostic, on its own cache line.
+#[cfg(dirty_ranges_conformance)]
+#[derive(Default)]
+#[repr(align(64))]
+struct Progress(std::sync::atomic::AtomicU64);
+
+/// A round that should have lasted milliseconds has run for twenty seconds more: print who holds what, then
+/// abort, so the failure carries the state of the livelock (ROADMAP row 55) instead of a bare timeout. Prints
+/// per writer the stores completed and the offset it is on, per page the Region's state and the handler's
+/// counters, and the protection the OS reports for the page right now (compare it with the state: a page
+/// the Region thinks is writable that the OS still has read-only is the livelock).
+#[cfg(dirty_ranges_conformance)]
+fn hang_report(
+    m: &Mapped,
+    region: &dirty_ranges::Region,
+    progress: &[Progress],
+    round: u8,
+    flushes: u32,
+    writers: &[std::thread::JoinHandle<()>],
+) -> ! {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut s =
+        format!("dirty-ranges: HANG DIAG row 55: round {round} stuck, {flushes} flushes so far\n");
+    for (t, p) in progress.iter().enumerate() {
+        let v = p.0.load(Relaxed);
+        let offset = (v & 0xFFFF_FFFF) as usize;
+        s.push_str(&format!(
+            "  writer {t}: {} stores begun, now at offset {offset} (page {}), finished {}\n",
+            v >> 32,
+            offset / m.page,
+            writers[t].is_finished()
+        ));
+    }
+    s.push_str(&region.diag_dump());
+    for p in 0..3 {
+        s.push_str(&format!(
+            "  page {p}: OS protection {}\n",
+            os_protection(m.base as usize + p * m.page)
+        ));
+    }
+    eprintln!("{s}");
+    std::process::abort()
+}
+
 fn hammer_the_flush_window(rounds: u8, round_length: Duration) -> (bool, u32) {
     let m = Arc::new(Mapped::new(8));
     let mut region = m.arm(16);
     let hammered = 3 * m.page;
     let mut flushes = 0;
+    // Hang diagnostic (ROADMAP row 55, conformance builds): each writer publishes (stores done << 32 | offset it
+    // is about to store at) before every store, so a stuck writer shows where it is stuck.
+    #[cfg(dirty_ranges_conformance)]
+    let progress: Arc<Vec<Progress>> = Arc::new((0..4).map(|_| Progress::default()).collect());
     for round in 1..=rounds {
         let stop = Arc::new(AtomicBool::new(false));
         let writers: Vec<_> = (0..4u64)
             .map(|t| {
                 let m = m.clone();
+                #[cfg(dirty_ranges_conformance)]
+                let progress = progress.clone();
                 std::thread::spawn(move || {
                     let mut s = 0xA076_1D64_78BD_642F ^ (t + 1) ^ (u64::from(round) << 32);
                     let until = Instant::now() + round_length;
+                    #[cfg(dirty_ranges_conformance)]
+                    let mut done = 0u64;
                     while Instant::now() < until {
-                        m.store((rnd(&mut s) as usize) % hammered, round);
+                        let offset = (rnd(&mut s) as usize) % hammered;
+                        #[cfg(dirty_ranges_conformance)]
+                        {
+                            progress[t as usize]
+                                .0
+                                .store((done << 32) | offset as u64, Ordering::Relaxed);
+                            done += 1;
+                        }
+                        m.store(offset, round);
                     }
                 })
             })
             .collect();
+        #[cfg(dirty_ranges_conformance)]
+        let round_started = Instant::now();
         let mut covered = vec![false; m.len];
         let mark = |covered: &mut Vec<bool>, ranges: Vec<Range>| {
             for r in ranges {
@@ -134,6 +196,10 @@ fn hammer_the_flush_window(rounds: u8, round_length: Duration) -> (bool, u32) {
         while !writers.iter().all(|w| w.is_finished()) {
             mark(&mut covered, region.flush());
             flushes += 1; // counted only while writers are still storing: these are the racing flushes
+            #[cfg(dirty_ranges_conformance)]
+            if round_started.elapsed() > round_length + Duration::from_secs(20) {
+                hang_report(&m, &region, &progress, round, flushes, &writers);
+            }
         }
         stop.store(true, Ordering::SeqCst);
         for w in writers {

@@ -40,6 +40,33 @@ pub mod conformance_hooks {
     pub static FAIL_PROTECT: AtomicBool = AtomicBool::new(false);
     /// `flush` skips re-protecting the pages it claimed.
     pub static SKIP_FLUSH_PROTECT: AtomicBool = AtomicBool::new(false);
+
+    /// Pages the per-page diagnostic counters below cover (ROADMAP row 55 hang diagnostic; atomics only, so
+    /// the handler may bump them).
+    pub const DIAG_PAGES: usize = 64;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    macro_rules! counters {
+        ($($(#[$m:meta])* $name:ident),*) => {$(
+            $(#[$m])*
+            pub static $name: [AtomicU64; DIAG_PAGES] = [const { AtomicU64::new(0) }; DIAG_PAGES];
+        )*};
+    }
+    counters!(
+        /// Faults the handler took on each page.
+        FAULTS,
+        /// Faults that found the page already `Dirty` (the handler just resumed).
+        DIRTY_RESUMES,
+        /// Faults that captured the page (`Clean` to `Dirty`).
+        CAPTURES,
+        /// Times a flush claimed the page.
+        CLAIMS
+    );
+    /// Add one to a page's counter; pages past `DIAG_PAGES` are not counted.
+    pub fn bump(counter: &[AtomicU64; DIAG_PAGES], page: usize) {
+        if let Some(c) = counter.get(page) {
+            c.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 pub use diff::diff;
