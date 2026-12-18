@@ -72,6 +72,13 @@ impl Mapped {
     }
 
     pub fn arm(&self, pool_pages: usize) -> Region {
+        #[cfg(dirty_ranges_conformance)]
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            ARMED_BASE.store(self.base as usize, Relaxed);
+            ARMED_PAGE.store(self.page, Relaxed);
+            ARMED_PAGES.store(self.len / self.page, Relaxed);
+        }
         unsafe { Region::arm(self.base, self.len, pool_pages, None) }.unwrap()
     }
 
@@ -91,6 +98,48 @@ impl Drop for Mapped {
         drop(self.map.take());
         let _ = std::fs::remove_file(&self.path);
     }
+}
+
+/// The mapping most recently armed in this process, for the child watchdog (ROADMAP row 55).
+#[cfg(dirty_ranges_conformance)]
+static ARMED_BASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(dirty_ranges_conformance)]
+static ARMED_PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(dirty_ranges_conformance)]
+static ARMED_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A child case that has run until `after` before its parent's limit kills it is stuck: print, per page of the
+/// last armed mapping, the handler's counters and the protection the OS reports now, then abort, so the
+/// failure carries the state of the livelock instead of only the parent's `sample` of it. A page whose
+/// counters show many faults and dirty-resumes while the OS says it is read-only (or the reverse) is the
+/// livelock (ROADMAP row 55; `errno_restore_control` on macos-15-intel, run 50175414650).
+#[cfg(dirty_ranges_conformance)]
+fn spawn_child_watchdog(label: String, after: Duration) {
+    use dirty_ranges::conformance_hooks::{CAPTURES, CLAIMS, DIAG_PAGES, DIRTY_RESUMES, FAULTS};
+    use std::sync::atomic::Ordering::Relaxed;
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let (base, page, pages) = (
+            ARMED_BASE.load(Relaxed),
+            ARMED_PAGE.load(Relaxed),
+            ARMED_PAGES.load(Relaxed),
+        );
+        let mut s = format!(
+            "dirty-ranges: CHILD WATCHDOG row 55: case {label} still running after {after:?}; last armed mapping {base:#x}, {pages} pages of {page}\n"
+        );
+        for p in 0..pages.min(DIAG_PAGES) {
+            s.push_str(&format!(
+                "  page {p}: faults {} captures {} dirty_resumes {} claims {}, OS protection {}\n",
+                FAULTS[p].load(Relaxed),
+                CAPTURES[p].load(Relaxed),
+                DIRTY_RESUMES[p].load(Relaxed),
+                CLAIMS[p].load(Relaxed),
+                os_protection(base + p * page)
+            ));
+        }
+        eprintln!("{s}");
+        std::process::abort();
+    });
 }
 
 /// What the OS says the protection of the page at `addr` is right now (ROADMAP row 55 diagnostic): `rwx`-style,
@@ -306,6 +355,12 @@ pub fn in_child(
 ) -> Option<Outcome> {
     if let Ok(wanted) = std::env::var("DIRTY_RANGES_CHILD") {
         if wanted == label {
+            // Not for the cases that hang by design: the blocked-signal write (macOS) and the allocator deadlock
+            // control (20 s limit).
+            #[cfg(dirty_ranges_conformance)]
+            if limit >= Duration::from_secs(60) && !label.contains("blocks_the_fault_signals") {
+                spawn_child_watchdog(label.to_string(), limit - Duration::from_secs(15));
+            }
             body();
             println!("{MARKER}");
         }

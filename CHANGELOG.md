@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.60
+
+- Test and diagnostic only (conformance builds; no change to a normal build). New hang found by the macOS hang hunt (run 50175414650): `controls::errno_restore_control` hangs on `macos-15-intel` (x86_64), twice in 126 rounds, one writer thread 100% in `Mapped::store` and no flush running, so the row 55 livelock does not need a racing flusher. Every child case with a limit of 60 s or more (not the blocked-signal write, which hangs by design) now gets a watchdog that, 15 s before the parent would kill it, prints the handler counters and the OS protection of each page of the last armed mapping and aborts. Not breaking. Version proposed, PM allocates.
+
 ## 0.1.59
 
 - Docs only: ROADMAP row 7 records that the 0.0.4, 0.1.3 and 0.1.21 mutation counts do not state `--jobs` or the target dir (local runs: default per-worktree target; CI weekly: `-j 1`). CI only: `macos-hang-hunt.yml` runs two variants on `macos-latest` and `macos-15-intel`: `excluded` (skips the blocked-signal case, which hangs to its 90 s limit every round; run 50142938174 hit the 120-minute timeout at round 62) and `included` (the real test set, fewer rounds). New ROADMAP row 27 for that hang. A clean `excluded` count says nothing about a run that includes the case. Not breaking. Version proposed, PM allocates.
