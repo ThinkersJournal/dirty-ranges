@@ -78,6 +78,7 @@ impl Mapped {
             ARMED_BASE.store(self.base as usize, Relaxed);
             ARMED_PAGE.store(self.page, Relaxed);
             ARMED_PAGES.store(self.len / self.page, Relaxed);
+            ARMED_MASK.store(blocked_fault_signal_bits(), Relaxed);
         }
         unsafe { Region::arm(self.base, self.len, pool_pages, None) }.unwrap()
     }
@@ -107,6 +108,58 @@ static ARMED_BASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 static ARMED_PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(dirty_ranges_conformance)]
 static ARMED_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Bit 0: SIGSEGV blocked, bit 1: SIGBUS blocked, on the thread that armed (the one that stores in the cases).
+#[cfg(dirty_ranges_conformance)]
+static ARMED_MASK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Which of SIGSEGV (bit 0) and SIGBUS (bit 1) the calling thread has blocked. A synchronous fault whose signal is
+/// blocked is never handled: on macOS the faulting store is retried forever (ROADMAP row 27), the livelock the
+/// row 28 dumps (page read-only, handler counters 0) look like. Not unix: 0.
+#[cfg(dirty_ranges_conformance)]
+fn blocked_fault_signal_bits() -> usize {
+    #[cfg(unix)]
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        if libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut set) != 0 {
+            return usize::MAX;
+        }
+        (libc::sigismember(&set, libc::SIGSEGV) == 1) as usize
+            | ((libc::sigismember(&set, libc::SIGBUS) == 1) as usize) << 1
+    }
+    #[cfg(not(unix))]
+    0
+}
+
+/// The installed action for SIGSEGV and SIGBUS, as text: handler address, flags, and whether it is the default.
+#[cfg(dirty_ranges_conformance)]
+fn fault_signal_actions() -> String {
+    #[cfg(unix)]
+    unsafe {
+        let mut out = String::new();
+        for (name, sig) in [("SIGSEGV", libc::SIGSEGV), ("SIGBUS", libc::SIGBUS)] {
+            let mut act: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(sig, std::ptr::null(), &mut act) != 0 {
+                out.push_str(&format!("  {name}: sigaction query failed\n"));
+                continue;
+            }
+            let h = act.sa_sigaction;
+            let kind = if h == libc::SIG_DFL {
+                "default"
+            } else if h == libc::SIG_IGN {
+                "ignore"
+            } else {
+                "handler"
+            };
+            out.push_str(&format!(
+                "  {name}: {kind} {h:#x} flags {:#x}\n",
+                act.sa_flags
+            ));
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    String::from("  fault signal actions: not unix\n")
+}
 
 /// A child case that has run until `after` before its parent's limit kills it is stuck: print, per page of the
 /// last armed mapping, the handler's counters and the protection the OS reports now, then abort, so the
@@ -137,6 +190,13 @@ fn spawn_child_watchdog(label: String, after: Duration) {
                 os_protection(base + p * page)
             ));
         }
+        let mask = ARMED_MASK.load(Relaxed);
+        s.push_str(&format!(
+            "  arming thread had blocked: SIGSEGV {}, SIGBUS {} (bits {mask:#x})\n",
+            mask & 1 != 0,
+            mask & 2 != 0
+        ));
+        s.push_str(&fault_signal_actions());
         eprintln!("{s}");
         std::process::abort();
     });

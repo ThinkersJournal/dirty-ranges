@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.61
+
+- Test and diagnostic only (conformance builds; no change to a normal build). The child watchdog dump (0.1.60) also prints the SIGSEGV and SIGBUS actions installed in the child and whether the arming thread had either signal blocked. Why: hunt run 50206267835 at fb07972 read against the row 28 prediction: on `macos-15-intel` both `errno_restore_control` (included variant, round 27) and the row 55 case (excluded variant, round 11) stop with the page read-only and every handler counter 0, so the store never reached the handler. Whether the signal action or the thread mask explains that is not known. Not breaking. Version proposed; the PM allocates.
+
 ## 0.1.60
 
 - Test and diagnostic only (conformance builds; no change to a normal build). New hang found by the macOS hang hunt (run 50175414650): `controls::errno_restore_control` hangs on `macos-15-intel` (x86_64), twice in 126 rounds, one writer thread 100% in `Mapped::store` and no flush running, so the row 55 livelock does not need a racing flusher. Every child case with a limit of 60 s or more (not the blocked-signal write, which hangs by design) now gets a watchdog that, 15 s before the parent would kill it, prints the handler counters and the OS protection of each page of the last armed mapping and aborts. Not breaking. Version proposed, PM allocates.
