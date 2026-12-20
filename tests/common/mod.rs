@@ -78,7 +78,17 @@ impl Mapped {
             ARMED_BASE.store(self.base as usize, Relaxed);
             ARMED_PAGE.store(self.page, Relaxed);
             ARMED_PAGES.store(self.len / self.page, Relaxed);
-            ARMED_MASK.store(blocked_fault_signal_bits(), Relaxed);
+            let mask = blocked_fault_signal_bits();
+            ARMED_MASK.store(mask, Relaxed);
+            // The control for the watchdog's mask line (ROADMAP row 28): a child prints the mask it arms with on
+            // every run, passing ones too, so a hang's mask can be read against the mask of the runs that pass.
+            if let Ok(label) = std::env::var("DIRTY_RANGES_CHILD") {
+                eprintln!(
+                    "dirty-ranges: ARM MASK row 28: case {label}: SIGSEGV blocked {}, SIGBUS blocked {} (bits {mask:#x})",
+                    mask & 1 != 0,
+                    mask & 2 != 0
+                );
+            }
         }
         unsafe { Region::arm(self.base, self.len, pool_pages, None) }.unwrap()
     }

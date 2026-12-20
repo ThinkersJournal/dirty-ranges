@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.62
+
+- Test and diagnostic only (conformance builds; no change to a normal build). A conformance child prints `ARM MASK row 28` at every arm: whether SIGSEGV and SIGBUS are blocked on the arming thread. This is the control for the 0.1.61 watchdog line: run 50522408687 showed both blocked on a hung `errno_restore_control`, and without the mask of the rounds that pass it is not known whether that is the hang or the normal state. Not breaking. Version proposed; the PM allocates.
+
 ## 0.1.61
 
 - Test and diagnostic only (conformance builds; no change to a normal build). The child watchdog dump (0.1.60) also prints the SIGSEGV and SIGBUS actions installed in the child and whether the arming thread had either signal blocked. Why: hunt run 50206267835 at fb07972 read against the row 28 prediction: on `macos-15-intel` both `errno_restore_control` (included variant, round 27) and the row 55 case (excluded variant, round 11) stop with the page read-only and every handler counter 0, so the store never reached the handler. Whether the signal action or the thread mask explains that is not known. Not breaking. Version proposed; the PM allocates.
