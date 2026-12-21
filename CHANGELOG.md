@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.63
+
+- Test and diagnostic only (conformance builds; no change to a normal build). The parent of a conformance child echoes the child's `ARM MASK row 28` line to its own stderr for every outcome. In hunt run 50568880106 (0.1.62) only hung cases showed a mask line, because a passing child's output is dropped, so the control meant to read the hung mask against passing rounds produced none for the `controls::` cases. Not breaking. Version proposed; the PM allocates.
+
 ## 0.1.62
 
 - Test and diagnostic only (conformance builds; no change to a normal build). A conformance child prints `ARM MASK row 28` at every arm: whether SIGSEGV and SIGBUS are blocked on the arming thread. This is the control for the 0.1.61 watchdog line: run 50522408687 showed both blocked on a hung `errno_restore_control`, and without the mask of the rounds that pass it is not known whether that is the hang or the normal state. Not breaking. Version proposed; the PM allocates.

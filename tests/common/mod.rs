@@ -474,6 +474,12 @@ pub fn in_child(
     let mut output = t_out.join().unwrap();
     output.push_str(&t_err.join().unwrap());
     output.push_str(&stacks);
+    // A passing child's output is dropped, so its `ARM MASK` line (0.1.62) never reached a log: only hung cases
+    // showed a mask, with nothing to read it against. Echo it for every child, passing ones included (row 28).
+    #[cfg(dirty_ranges_conformance)]
+    for line in output.lines().filter(|l| l.contains("ARM MASK row 28")) {
+        eprintln!("{line}");
+    }
     Some(match status {
         None => Outcome::Hung { output },
         Some(st) if output.contains(MARKER) && st.success() => Outcome::Passed { output },
