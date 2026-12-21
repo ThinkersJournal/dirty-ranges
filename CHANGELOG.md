@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.64
+
+- Test and diagnostic only (conformance builds; no change to a normal build). A conformance child prints `CHILD MASK row 28` (whether SIGSEGV and SIGBUS are blocked) at the first line of its test code and again just before the test body, and the `ARM MASK` line adds the thread name. Why: run 50719034308 at f3c1c0b gave the control for the 0.1.61 reading: passing rounds print blocked false for both signals and the hung round of each hung case prints true for both, so a blocked fault signal on the arming thread goes with the hang. These lines place where the mask turns true (child entry, after the watchdog thread is spawned, or at arm). Not breaking. Version proposed; the PM allocates.
+
 ## 0.1.63
 
 - Test and diagnostic only (conformance builds; no change to a normal build). The parent of a conformance child echoes the child's `ARM MASK row 28` line to its own stderr for every outcome. In hunt run 50568880106 (0.1.62) only hung cases showed a mask line, because a passing child's output is dropped, so the control meant to read the hung mask against passing rounds produced none for the `controls::` cases. Not breaking. Version proposed; the PM allocates.

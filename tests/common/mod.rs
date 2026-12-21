@@ -84,9 +84,10 @@ impl Mapped {
             // every run, passing ones too, so a hang's mask can be read against the mask of the runs that pass.
             if let Ok(label) = std::env::var("DIRTY_RANGES_CHILD") {
                 eprintln!(
-                    "dirty-ranges: ARM MASK row 28: case {label}: SIGSEGV blocked {}, SIGBUS blocked {} (bits {mask:#x})",
+                    "dirty-ranges: ARM MASK row 28: case {label}: SIGSEGV blocked {}, SIGBUS blocked {} (bits {mask:#x}), thread {:?}",
                     mask & 1 != 0,
-                    mask & 2 != 0
+                    mask & 2 != 0,
+                    std::thread::current().name()
                 );
             }
         }
@@ -138,6 +139,16 @@ fn blocked_fault_signal_bits() -> usize {
     }
     #[cfg(not(unix))]
     0
+}
+
+/// `blocked_fault_signal_bits` as text for the `CHILD MASK` lines.
+#[cfg(dirty_ranges_conformance)]
+fn mask_text(bits: usize) -> String {
+    format!(
+        "SIGSEGV blocked {}, SIGBUS blocked {} (bits {bits:#x})",
+        bits & 1 != 0,
+        bits & 2 != 0
+    )
 }
 
 /// The installed action for SIGSEGV and SIGBUS, as text: handler address, flags, and whether it is the default.
@@ -425,12 +436,25 @@ pub fn in_child(
 ) -> Option<Outcome> {
     if let Ok(wanted) = std::env::var("DIRTY_RANGES_CHILD") {
         if wanted == label {
+            // Where the blocked fault signals of row 28 come from: the mask at the first line the child's test code
+            // runs, and again after the watchdog thread is spawned, to read against the mask at arm.
+            #[cfg(dirty_ranges_conformance)]
+            eprintln!(
+                "dirty-ranges: CHILD MASK row 28: case {label}: at child entry: {}, thread {:?}",
+                mask_text(blocked_fault_signal_bits()),
+                std::thread::current().name()
+            );
             // Not for the cases that hang by design: the blocked-signal write (macOS) and the allocator deadlock
             // control (20 s limit).
             #[cfg(dirty_ranges_conformance)]
             if limit >= Duration::from_secs(60) && !label.contains("blocks_the_fault_signals") {
                 spawn_child_watchdog(label.to_string(), limit - Duration::from_secs(15));
             }
+            #[cfg(dirty_ranges_conformance)]
+            eprintln!(
+                "dirty-ranges: CHILD MASK row 28: case {label}: before body: {}",
+                mask_text(blocked_fault_signal_bits())
+            );
             body();
             println!("{MARKER}");
         }
@@ -477,7 +501,7 @@ pub fn in_child(
     // A passing child's output is dropped, so its `ARM MASK` line (0.1.62) never reached a log: only hung cases
     // showed a mask, with nothing to read it against. Echo it for every child, passing ones included (row 28).
     #[cfg(dirty_ranges_conformance)]
-    for line in output.lines().filter(|l| l.contains("ARM MASK row 28")) {
+    for line in output.lines().filter(|l| l.contains("MASK row 28")) {
         eprintln!("{line}");
     }
     Some(match status {
