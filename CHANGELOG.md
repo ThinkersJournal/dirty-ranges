@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.65
+
+- Docs only. ROADMAP row 28 records hunt run 51235006992 at 3adafb7: in both hung `macos-15-intel` rounds SIGSEGV and SIGBUS were already blocked at the first line of the child's test code (the libtest-spawned test thread), not set by this crate's test code; passing rounds show them unblocked at every point. What blocks them, and why only on some thread starts, is not known. Not breaking.
+
 ## 0.1.64
 
 - Test and diagnostic only (conformance builds; no change to a normal build). A conformance child prints `CHILD MASK row 28` (whether SIGSEGV and SIGBUS are blocked) at the first line of its test code and again just before the test body, and the `ARM MASK` line adds the thread name. Why: run 50719034308 at f3c1c0b gave the control for the 0.1.61 reading: passing rounds print blocked false for both signals and the hung round of each hung case prints true for both, so a blocked fault signal on the arming thread goes with the hang. These lines place where the mask turns true (child entry, after the watchdog thread is spawned, or at arm). Not breaking. Version proposed; the PM allocates.
