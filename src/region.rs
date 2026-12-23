@@ -290,8 +290,9 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
 /// **A thread that blocks them must not write to a trapped region.** The kernel cannot deliver the fault to
 /// the handler, so it kills the process (Linux with `SIGSEGV`, macOS with `SIGKILL`). That is fatal and loud,
 /// never silent corruption, and it is tested (`a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal`).
-/// `Region::arm` does not look at the arming thread's mask, because the threads that matter are the writers,
-/// which it cannot see: call this on a thread you are about to let write if its mask is not under your control.
+/// `Region::arm` refuses the thread it is called on when that thread blocks them ([`Error::FaultSignalsBlocked`]),
+/// but it cannot see the threads that write later: call this on a thread you are about to let write if its mask
+/// is not under your control.
 #[cfg(unix)]
 pub fn fault_signals_blocked() -> bool {
     let (segv, bus) = sys::blocked_fault_signals();
@@ -300,8 +301,9 @@ pub fn fault_signals_blocked() -> bool {
 
 /// A memory region whose writes are trapped page by page.
 ///
-/// Every thread that writes to the region must leave `SIGSEGV` and `SIGBUS` unblocked; see
-/// `fault_signals_blocked` (Unix).
+/// Every thread that writes to the region must leave `SIGSEGV` and `SIGBUS` unblocked. `arm` checks the arming
+/// thread (Unix, [`Error::FaultSignalsBlocked`]); the writers are the caller's to check with
+/// `fault_signals_blocked`.
 pub struct Region {
     inner: *mut Inner,
     slot: usize,
@@ -341,6 +343,10 @@ impl Region {
         let page = sys::page_size();
         if !(ptr as usize).is_multiple_of(page) || !len.is_multiple_of(page) {
             return Err(Error::Misaligned { page_size: page });
+        }
+        #[cfg(unix)]
+        if fault_signals_blocked() {
+            return Err(Error::FaultSignalsBlocked);
         }
         let armed = (len / page).min(pool_pages / 2);
         let pool_len = armed * 2 * page;

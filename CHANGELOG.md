@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** `Region::arm` returns the new `Error::FaultSignalsBlocked` when the arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from such a thread is never handled, and on macOS it is retried forever; the macOS hunt's hung `macos-15-intel` rounds (ROADMAP rows 27, 28) started their test thread with both signals blocked. `Error` is now `#[non_exhaustive]`, so a caller that matches it exhaustively must add a wildcard arm; later variants will not break callers. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and `fault_signals_blocked()` is for them. README and DESIGN state the contract. The test that pinned the old behaviour is replaced (ROADMAP row 29). The version is allocated by the gate.
+
 ## 0.1.64
 
 - Test and diagnostic only (conformance builds; no change to a normal build). A conformance child prints `CHILD MASK row 28` (whether SIGSEGV and SIGBUS are blocked) at the first line of its test code and again just before the test body, and the `ARM MASK` line adds the thread name. Why: run 50719034308 at f3c1c0b gave the control for the 0.1.61 reading: passing rounds print blocked false for both signals and the hung round of each hung case prints true for both, so a blocked fault signal on the arming thread goes with the hang. These lines place where the mask turns true (child entry, after the watchdog thread is spawned, or at arm). Not breaking. Version proposed; the PM allocates.
