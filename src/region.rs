@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
 /// Why a region could not be armed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The pointer or length is not a whole number of OS pages.
     Misaligned { page_size: usize },
@@ -25,6 +26,11 @@ pub enum Error {
         len: usize,
         region_len: usize,
     },
+    /// The arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from a thread that blocks them is never
+    /// handled, so a region armed from it would not protect that thread's writes; on macOS the store is retried
+    /// forever. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and
+    /// [`fault_signals_blocked`] is for them to call.
+    FaultSignalsBlocked,
     /// An operating-system call failed.
     Os(std::io::Error),
 }
@@ -50,6 +56,10 @@ impl core::fmt::Display for Error {
             } => write!(
                 f,
                 "{len} bytes at offset {offset} are outside the {region_len}-byte region"
+            ),
+            Self::FaultSignalsBlocked => write!(
+                f,
+                "the arming thread blocks SIGSEGV or SIGBUS, so writes from it cannot be trapped"
             ),
             Self::Os(e) => write!(f, "operating system error: {e}"),
         }
@@ -903,16 +913,39 @@ mod tests {
         assert!(!fault_signals_blocked(), "the block was one thread's");
     }
 
-    /// Arming does not look at the arming thread's mask: what is fatal is a *writer* thread that blocks the
-    /// signals, and `arm` cannot see the writers. Callers query `fault_signals_blocked` where they care.
+    /// `arm` refuses a thread that blocks `SIGSEGV` or `SIGBUS` (ROADMAP row 29): a store from such a thread is
+    /// never handled, and on macOS it is retried forever. It checks only the arming thread; writers on other
+    /// threads cannot be seen from here (`fault_signals_blocked` is theirs to call).
     #[cfg(unix)]
     #[test]
-    fn arming_does_not_depend_on_the_arming_threads_signal_mask() {
-        let m = std::sync::Arc::new(Map::new(2));
-        let m2 = m.clone();
-        on_a_thread_that_blocks(libc::SIGSEGV, move || {
-            assert!(unsafe { Region::arm(m2.ptr, m2.len, 4, None) }.is_ok());
-        });
+    fn arming_on_a_thread_that_blocks_a_fault_signal_is_refused() {
+        for sig in [libc::SIGSEGV, libc::SIGBUS] {
+            let m = std::sync::Arc::new(Map::new(2));
+            let m2 = m.clone();
+            let refused = std::sync::Arc::new(AtomicUsize::new(0));
+            let r2 = refused.clone();
+            on_a_thread_that_blocks(sig, move || {
+                let e = unsafe { Region::arm(m2.ptr, m2.len, 4, None) }
+                    .err()
+                    .expect("arming on a thread that blocks the fault signals must fail");
+                assert!(matches!(e, Error::FaultSignalsBlocked), "{e:?}");
+                r2.fetch_add(1, Ordering::Relaxed);
+            });
+            assert_eq!(refused.load(Ordering::Relaxed), 1, "signal {sig}");
+            // Positive control: the same call on a thread that blocks nothing succeeds, so the refusal above is
+            // the mask and not the arguments, and the refusal left nothing registered.
+            assert!(unsafe { Region::arm(m.ptr, m.len, 4, None) }.is_ok());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_refusal_names_the_signals() {
+        let text = Error::FaultSignalsBlocked.to_string();
+        assert!(
+            text.contains("SIGSEGV") && text.contains("SIGBUS"),
+            "{text}"
+        );
     }
 
     #[test]
