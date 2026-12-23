@@ -41,6 +41,7 @@ fn a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal() {
         let m2 = m.clone();
         std::thread::spawn(move || {
             block_fault_signals();
+            note_writer_mask();
             m2.store(0, 1);
         })
         .join()

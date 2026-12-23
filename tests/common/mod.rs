@@ -123,6 +123,20 @@ static ARMED_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 #[cfg(dirty_ranges_conformance)]
 static ARMED_MASK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The mask a case's writer thread reported with `note_writer_mask` (bit 8 set once it did).
+#[cfg(dirty_ranges_conformance)]
+static WRITER_MASK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Called by a case on the thread that is about to store, after it changed its own signal mask, so the watchdog
+/// dump of a hung case shows that thread's mask (the arming thread's is `ARMED_MASK`). No effect off conformance builds.
+pub fn note_writer_mask() {
+    #[cfg(dirty_ranges_conformance)]
+    WRITER_MASK.store(
+        blocked_fault_signal_bits() | 0x100,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 /// Which of SIGSEGV (bit 0) and SIGBUS (bit 1) the calling thread has blocked. A synchronous fault whose signal is
 /// blocked is never handled: on macOS the faulting store is retried forever (ROADMAP row 27), the livelock the
 /// row 28 dumps (page read-only, handler counters 0) look like. Not unix: 0.
@@ -188,7 +202,7 @@ fn fault_signal_actions() -> String {
 /// counters show many faults and dirty-resumes while the OS says it is read-only (or the reverse) is the
 /// livelock (ROADMAP row 55; `errno_restore_control` on macos-15-intel, run 50175414650).
 #[cfg(dirty_ranges_conformance)]
-fn spawn_child_watchdog(label: String, after: Duration) {
+fn spawn_child_watchdog(label: String, after: Duration, abort: bool) {
     use dirty_ranges::conformance_hooks::{CAPTURES, CLAIMS, DIAG_PAGES, DIRTY_RESUMES, FAULTS};
     use std::sync::atomic::Ordering::Relaxed;
     std::thread::spawn(move || {
@@ -217,9 +231,22 @@ fn spawn_child_watchdog(label: String, after: Duration) {
             mask & 1 != 0,
             mask & 2 != 0
         ));
+        let writer = WRITER_MASK.load(Relaxed);
+        if writer & 0x100 != 0 {
+            s.push_str(&format!(
+                "  writer thread had blocked (noted by the case): SIGSEGV {}, SIGBUS {} (bits {:#x})\n",
+                writer & 1 != 0,
+                writer & 2 != 0,
+                writer & 3
+            ));
+        }
         s.push_str(&fault_signal_actions());
+        if abort {
+            eprintln!("{s}");
+            std::process::abort();
+        }
+        s.push_str("  (dump only: the parent's limit ends this case)\n");
         eprintln!("{s}");
-        std::process::abort();
     });
 }
 
@@ -444,11 +471,16 @@ pub fn in_child(
                 mask_text(blocked_fault_signal_bits()),
                 std::thread::current().name()
             );
-            // Not for the cases that hang by design: the blocked-signal write (macOS) and the allocator deadlock
-            // control (20 s limit).
+            // Not for the allocator deadlock control (20 s limit). The blocked-signal write hangs by design on macOS
+            // (ROADMAP row 27): its watchdog only prints the dump at 45 s and leaves the kill to the parent's limit,
+            // so the case's outcome (Hung) is unchanged; every other case aborts with the dump.
             #[cfg(dirty_ranges_conformance)]
-            if limit >= Duration::from_secs(60) && !label.contains("blocks_the_fault_signals") {
-                spawn_child_watchdog(label.to_string(), limit - Duration::from_secs(15));
+            if limit >= Duration::from_secs(60) {
+                if label.contains("blocks_the_fault_signals") {
+                    spawn_child_watchdog(label.to_string(), Duration::from_secs(45), false);
+                } else {
+                    spawn_child_watchdog(label.to_string(), limit - Duration::from_secs(15), true);
+                }
             }
             #[cfg(dirty_ranges_conformance)]
             eprintln!(
