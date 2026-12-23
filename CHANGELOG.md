@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** `Region::arm` returns the new `Error::FaultSignalsBlocked` when the arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from such a thread is never handled, and on macOS it is retried forever; the macOS hunt's hung `macos-15-intel` rounds (ROADMAP rows 27, 28) started their test thread with both signals blocked. `Error` is now `#[non_exhaustive]`, so a caller that matches it exhaustively must add a wildcard arm; later variants will not break callers. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and `fault_signals_blocked()` is for them. README and DESIGN state the contract. The test that pinned the old behaviour is replaced (ROADMAP row 29). The version is allocated by the gate.
+
 ## 0.1.65
 
 - Docs only. ROADMAP row 28 records hunt run 51235006992 at 3adafb7: in both hung `macos-15-intel` rounds SIGSEGV and SIGBUS were already blocked at the first line of the child's test code (the libtest-spawned test thread), not set by this crate's test code; passing rounds show them unblocked at every point. What blocks them, and why only on some thread starts, is not known. Not breaking.

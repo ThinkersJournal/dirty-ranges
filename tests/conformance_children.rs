@@ -30,7 +30,8 @@ fn block_fault_signals() {
 }
 
 /// A store with SIGSEGV/SIGBUS blocked cannot be handled: the kernel kills the process (Linux with SIGSEGV,
-/// macOS with SIGKILL). That is why `Region::arm` refuses such a thread, and why the docs say so.
+/// macOS with SIGKILL, or retried forever). `Region::arm` refuses an arming thread that blocks them; writers on
+/// other threads cannot be checked from there, which is the case this test covers (the writer blocks after arm).
 #[cfg(unix)]
 #[test]
 fn a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal() {
