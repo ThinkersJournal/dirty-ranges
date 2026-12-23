@@ -954,6 +954,45 @@ mod tests {
         );
     }
 
+    /// Pins what a reader of a hang log needs from `diag_dump` (ROADMAP row 55): one line per armed page, with the
+    /// page's state and every counter label, and the right state for a known region. The counters are process-wide
+    /// per page index, so other tests move them: only a floor is asserted for the page this test wrote.
+    #[cfg(dirty_ranges_conformance)]
+    #[test]
+    fn the_hang_diagnostic_reports_each_armed_page_with_its_state_and_counters() {
+        let m = Map::new(2);
+        let page = m.page();
+        let region = m.arm(4);
+        m.write(page, 1);
+        let dump = region.diag_dump();
+        let lines: Vec<&str> = dump.lines().collect();
+        assert_eq!(lines.len(), 2, "one line per armed page: {dump:?}");
+        for (p, line) in lines.iter().enumerate() {
+            assert!(line.contains(&format!("page {p}:")), "{line}");
+            for label in [
+                "state",
+                "valid",
+                "current",
+                "scanned",
+                "faults",
+                "captures",
+                "dirty_resumes",
+                "claims",
+            ] {
+                assert!(line.contains(label), "{label} missing: {line}");
+            }
+        }
+        assert!(lines[0].contains("state Clean"), "{}", lines[0]);
+        assert!(lines[1].contains("state Dirty"), "{}", lines[1]);
+        let faults: u64 = lines[1]
+            .split("faults ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .expect("a fault count on the written page's line");
+        assert!(faults >= 1, "the written page faulted: {}", lines[1]);
+    }
+
     #[test]
     fn a_misaligned_pointer_is_refused() {
         let m = Map::new(2);
