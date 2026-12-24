@@ -31,6 +31,47 @@ fn block_fault_signals() {
 
 /// A store with SIGSEGV/SIGBUS blocked cannot be handled: the kernel kills the process (Linux with SIGSEGV,
 /// macOS with SIGKILL). That is why `Region::arm` refuses such a thread, and why the docs say so.
+/// README: "Never `read()`/`recv()` from the OS into a trapped region: the kernel reports `EFAULT` or a partial
+/// write instead of faulting." A `read` from a pipe into an armed page must not fill it: the count is short of
+/// what was sent, no byte lands, and `flush` reports nothing. On Linux it is exactly `-1`/`EFAULT`.
+#[cfg(unix)]
+#[test]
+fn read_from_a_pipe_into_a_trapped_page_does_not_fill_it() {
+    let m = Mapped::new(2);
+    let mut region = m.arm(16);
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let mut fds2 = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(fds2.as_mut_ptr()) }, 0);
+    let sent = [0xABu8; 64];
+    assert_eq!(
+        unsafe { libc::write(fds[1], sent.as_ptr().cast(), sent.len()) },
+        sent.len() as isize
+    );
+    set_os_error(0);
+    let got = unsafe { libc::read(fds[0], m.base.cast(), sent.len()) };
+    let err = get_os_error();
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+    assert!(got < sent.len() as isize, "read filled a trapped page: {got}");
+    if cfg!(target_os = "linux") {
+        assert_eq!((got, err), (-1, libc::EFAULT));
+    }
+    assert!(m.live()[..64].iter().all(|&b| b == 0), "bytes landed in the trapped page");
+    assert!(region.flush().is_empty(), "the refused read was reported as a write");
+    // Control: the same read into the same page once it is no longer trapped fills it, so the read works here.
+    drop(region);
+    assert_eq!(unsafe { libc::write(fds2[1], sent.as_ptr().cast(), sent.len()) }, sent.len() as isize);
+    assert_eq!(unsafe { libc::read(fds2[0], m.base.cast(), sent.len()) }, sent.len() as isize);
+    assert!(m.live()[..64].iter().all(|&b| b == 0xAB), "control read did not land");
+    unsafe {
+        libc::close(fds2[0]);
+        libc::close(fds2[1]);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal() {
