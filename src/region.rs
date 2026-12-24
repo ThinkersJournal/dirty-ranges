@@ -1140,6 +1140,63 @@ mod tests {
         }
     }
 
+    /// Run `f` on its own thread and fail, not hang, if it has not finished in five seconds. A mutant that turns
+    /// a retry loop into a non-terminating one used to be detected only by a hung test run (ROADMAP row 7); this
+    /// makes it a failing assertion. The thread owns everything `f` touches, so a thread left spinning after the
+    /// failure never reads memory that was freed.
+    fn must_finish(what: &str, f: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            f();
+            let _ = tx.send(());
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(()) => handle.join().unwrap(),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("{what} did not finish within 5 s (a non-terminating loop)")
+            }
+            // The closure panicked: surface its own message.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => handle.join().unwrap(),
+        }
+    }
+
+    #[test]
+    fn apply_remote_to_an_untracked_page_finishes() {
+        // Only the outer chunk loop runs: page 1 is not armed, so no retry loop is involved.
+        must_finish("apply_remote to an untracked page", || {
+            let mut m = Aliased::new(2);
+            let mut region = m.arm(2);
+            assert_eq!(region.armed_pages(), 1);
+            let page = os_page();
+            region.apply_remote(page + 3, &[7, 8]).unwrap();
+            assert_eq!((m.read(page + 3), m.read(page + 4)), (7, 8));
+        });
+    }
+
+    #[test]
+    fn apply_remote_to_a_clean_page_finishes() {
+        // A clean page takes the begin_capture retry loop: the capture must succeed on the first try.
+        must_finish("apply_remote to a clean page", || {
+            let mut m = Aliased::new(2);
+            let mut region = m.arm(4);
+            region.apply_remote(5, &[1, 2, 3]).unwrap();
+            assert_eq!((m.read(5), m.read(6), m.read(7)), (1, 2, 3));
+            assert_eq!(region.flush(), vec![]);
+        });
+    }
+
+    #[test]
+    fn switching_a_clean_page_to_scanned_finishes() {
+        must_finish("set_mode of a clean page", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            region.set_mode(0..page, Mode::Scanned).unwrap();
+            m.write(0, 1);
+            assert_eq!(region.flush(), vec![r(0, 1)]);
+        });
+    }
+
     #[test]
     fn a_remote_write_lands_in_the_region_and_is_not_reported() {
         let mut m = Aliased::new(2);
