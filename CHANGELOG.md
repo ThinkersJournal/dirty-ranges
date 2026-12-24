@@ -4,6 +4,8 @@
 
 - Test only. The README's "never `read()`/`recv()` into a trapped region" now has a test: a pipe `read` into an armed page fills nothing and is reported as no write (Linux: exactly `-1`/`EFAULT`), and the same read lands once the region is dropped. Not breaking.
 
+- Docs only. ROADMAP row 20 records a local WSL2 `/mnt/c` measurement: the suite passes there except `flushing_merges_the_mappings_back`, which fails (mappings not merged back after flush); ext4 control passes. Not breaking.
+
 ## 0.1.65
 
 - Docs only. ROADMAP row 28 records hunt run 51235006992 at 3adafb7: in both hung `macos-15-intel` rounds SIGSEGV and SIGBUS were already blocked at the first line of the child's test code (the libtest-spawned test thread), not set by this crate's test code; passing rounds show them unblocked at every point. What blocks them, and why only on some thread starts, is not known. Not breaking.
