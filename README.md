@@ -8,13 +8,18 @@ is safe code with no OS dependency. The design is in [`docs/DESIGN.md`](docs/DES
 
 ## What exists
 
-- `Region::arm(ptr, len, pool_pages, alias)`: keep pages read-only; the first write to each faults into a
-  handler that copies a baseline and unprotects the page. `alias` is an optional second, writable mapping of
-  the same bytes.
+- `unsafe Region::arm(ptr: *mut u8, len, pool_pages, alias: Option<*mut u8>) -> Result<Region, Error>`: `ptr`
+  and `len` must be multiples of the page size (`page_size()`; otherwise `Error::Misaligned`), so the memory
+  comes from `mmap`, `VirtualAlloc` or a page-aligned file mapping, not from a plain `Vec`. It keeps the pages
+  read-only; the first write to each faults into a handler that copies the page's baseline (its bytes before
+  the write) and unprotects the page. `pool_pages` is the baseline-buffer budget, two per tracked page: up to
+  `pool_pages / 2` pages are tracked and the rest stay writable and untracked (`armed_pages()` says how many).
+  `alias` is an optional second, writable mapping of the same bytes.
 - `Region::flush()`: the byte ranges written since the last flush (sorted, coalesced, byte-exact; a store of
   the value already there reports nothing).
 - `Region::set_mode(range, Mode::{Trapped, Scanned})`: per page-aligned range, switch between trapping and
-  comparing against the baseline at each flush.
+  comparing against the baseline at each flush. Every page starts `Trapped`; switching a page to `Scanned`
+  captures a baseline then if it has none.
 - `Region::apply_remote(offset, bytes)`: write someone else's bytes through the alias and into the baseline so
   they are not reported. `Region::rebaseline(offset, len)`: take bytes already in the region as the baseline,
   writing nothing.
@@ -36,10 +41,10 @@ A platform is **TESTED** only when this crate itself passes the trap-conformance
 | Windows x86_64 | PASS | **TESTED** (CI) |
 | Windows arm64 | PASS | **TESTED** (CI, `windows-11-arm`; same run) |
 | macOS arm64 (16 KiB pages) | PASS, except one Linux-shaped assertion (macOS kills with SIGKILL; still fatal) | **TESTED** (CI), except the blocked-signal write below (NOT TESTED) |
-| macOS x86_64 | PASS | **TESTED** (CI, `macos-15-intel`; same run) |
+| macOS x86_64 | PASS | **TESTED** (CI, `macos-15-intel`; same run), except the blocked-signal write below (NOT TESTED; it hangs there too) |
 | FreeBSD 15.1 | PASS (VM) | **TESTED** (CI, `bsd.yml`, QEMU VM, rustc 1.98.1; run 39381482015 on `main` at `f326856`) |
 | OpenBSD 7.9 | UNVERIFIED | **TESTED** (CI, `bsd.yml`, QEMU VM, rustc 1.94.1; same run) |
-| NetBSD 11.0 | UNVERIFIED | **TESTED** (CI, `bsd.yml`, QEMU VM; 5 consecutive green runs on `main`, 39651281175 to 39824176019; rustc 1.96.1 from pkgin or 1.99.1 from the rustup fallback, because the pkgin install is flaky: 2 of the 5 fell back). NetBSD refuses `mprotect` on a mapping created `PROT_NONE`; a test fixture had relied on it |
+| NetBSD 11.0 | UNVERIFIED | **TESTED** (CI, `bsd.yml`, QEMU VM; 5 consecutive green runs on `main`, 39651281175 to 39824176019; rustc 1.96.1 from pkgin or 1.99.1 from the rustup fallback, because the pkgin install is flaky: 2 of the 5 fell back). NetBSD refused `mprotect` on a mapping created `PROT_NONE` (`EACCES`, run 39378372000, read from its log); a test fixture had relied on it. `mprotect_can_raise_a_mapping_created_prot_none` prints the outcome on every OS and fails only if raising is refused anywhere but NetBSD; it does not assert that NetBSD refuses |
 | Linux with 64 KiB pages (aarch64) | UNVERIFIED | **TESTED under emulation (functional only, not hardware)** (CI, `qemu-64k.yml`: Ubuntu `7.0.0-38-generic-64k` kernel booted under `qemu-system-aarch64` 8.2.2 TCG, `-cpu neoverse-n1`, on `ubuntu-24.04-arm`; the log shows `getconf PAGESIZE = 65536` and `KernelPageSize: 64 kB`; the suite (`aarch64-unknown-linux-musl` binaries: conformance 6, alloc 1, children 6, map_count 3, lib 97) passed, run 40165909272 on PR #45 at `9608c7a`). Timing, TLB and hardware behaviour are not covered. `-cpu max` hung the guest kernel before init and `cortex-a72` stalled the first conformance test; neither was investigated |
 | 32-bit x86 (`i686-unknown-linux-gnu`, `i686-pc-windows-msvc`) | UNVERIFIED | **`i686-pc-windows-msvc`: TESTED** (CI, `windows-latest`; run 40127550486 on PR #40 at `c5414f3`, 95 lib tests passed). **`i686-unknown-linux-gnu`: TESTED** (CI, `test (i686-unknown-linux-gnu)`, `ubuntu-latest` = `ubuntu-26.04`; green on `main` run 50019605717 at `6851ab9`, lib 98 passed, conformance, alloc, children suites pass). One case does not run there: the three `tests/conformance_map_count.rs` cases need one page mapping per free slot of a 1,048,576 `vm.max_map_count` (4 GiB, more than a 32-bit process has; `mmap` fails with ENOMEM), so on 32-bit they print "case NOT RUN on this host" and pass without testing (typed skip, 0.1.50, #57). It was red 2026-11-16 to 2026-11-19 before that skip. ROADMAP row 26 |
 | Other 32-bit targets (32-bit ARM, 32-bit on a 32-bit kernel) | UNVERIFIED | UNVERIFIED |
@@ -48,7 +53,7 @@ A platform is **TESTED** only when this crate itself passes the trap-conformance
 
 Mapped file on tmpfs (Linux): **TESTED** (CI `test-tmpfs`: the whole suite with `TMPDIR=/dev/shm`, and `tests/conformance_tmpfs.rs` asserts by `statfs` that the temp directory is tmpfs; run 40169611110 on PR #47 at `b930b4c`). Not tested: WSL2 `/mnt/c`, network or FUSE file systems, antivirus on Windows.
 
-Also UNVERIFIED: coexistence with real JVM or Go signal handlers. AddressSanitizer on Linux x86-64 is TESTED (`sanitizers.yml`: the suite passes with ASan's handler at the end of the chain); ThreadSanitizer reports the handler's page copy as a race by design and is not gated.
+Also UNVERIFIED: coexistence with real JVM or Go signal handlers. AddressSanitizer on Linux x86-64 is TESTED (`sanitizers.yml`: the suite passes with ASan's handler at the end of the chain); ThreadSanitizer is not run in CI. An earlier local run (0.1.42, ROADMAP row 21; its date and toolchain were not recorded) reported application stores against the handler's page copy as data races; that was read as inherent to the design and has not been tested since.
 Miri runs in CI on the safe modules (`diff`, `range`, `scan`, `page_state`); the unsafe paths cannot run under it
 and are listed as UNVERIFIED-by-Miri in `docs/DESIGN.md`. The BSD jobs (`bsd.yml`) were green for FreeBSD, OpenBSD and NetBSD in the run above (VMs, x86-64 only; run on `main`).
 
