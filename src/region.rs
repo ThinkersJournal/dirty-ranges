@@ -11,6 +11,34 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
 /// Why a region could not be armed.
+///
+/// The enum is `#[non_exhaustive]`: a `match` needs a wildcard arm, and a later variant does not break callers.
+///
+/// ```
+/// fn kind(e: &dirty_ranges::Error) -> &'static str {
+///     match e {
+///         dirty_ranges::Error::FaultSignalsBlocked => "blocked",
+///         _ => "other",
+///     }
+/// }
+/// assert_eq!(kind(&dirty_ranges::Error::NoAlias), "other");
+/// ```
+///
+/// Without the wildcard arm it does not compile (this pins `#[non_exhaustive]`; the example above is the same
+/// match with the wildcard, so the failure below is the missing arm and not a typo):
+///
+/// ```compile_fail
+/// fn kind(e: &dirty_ranges::Error) -> &'static str {
+///     match e {
+///         dirty_ranges::Error::Misaligned { .. } => "a",
+///         dirty_ranges::Error::RegistryFull => "b",
+///         dirty_ranges::Error::NoAlias => "c",
+///         dirty_ranges::Error::OutOfRegion { .. } => "d",
+///         dirty_ranges::Error::FaultSignalsBlocked => "e",
+///         dirty_ranges::Error::Os(_) => "f",
+///     }
+/// }
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -288,8 +316,9 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
 /// Whether the calling thread blocks `SIGSEGV` or `SIGBUS`.
 ///
 /// **A thread that blocks them must not write to a trapped region.** The kernel cannot deliver the fault to
-/// the handler, so it kills the process (Linux with `SIGSEGV`, macOS with `SIGKILL`). That is fatal and loud,
-/// never silent corruption, and it is tested (`a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal`).
+/// the handler. On Linux it kills the process with `SIGSEGV` (tested:
+/// `a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal`). On macOS the store is retried forever, a hang
+/// (README "Known limits"; NOT TESTED there). Neither is silent corruption.
 /// `Region::arm` refuses the thread it is called on when that thread blocks them ([`Error::FaultSignalsBlocked`]),
 /// but it cannot see the threads that write later: call this on a thread you are about to let write if its mask
 /// is not under your control.
