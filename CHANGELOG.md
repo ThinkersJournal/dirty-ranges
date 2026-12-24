@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.66
+## Unreleased
 
 - Test and diagnostic only (conformance builds; no change to a normal build). ROADMAP row 27: the blocked-signal write case now prints the child watchdog dump at 45 s (per page: handler counters and the protection the OS reports; the writer thread's own signal mask; the installed SIGSEGV and SIGBUS actions) and then keeps running, so the parent's 90 s limit still ends it and the outcome (Hung on macOS) is unchanged. It does not unblock signals and does not touch `Region::arm`. Why: the dump of a hung `macos-15-intel` case (row 28) can then be read next to the dump of a case that blocks the signals on purpose. Not breaking. Version allocated by the gate.
 
