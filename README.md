@@ -9,7 +9,7 @@ is safe code with no OS dependency. The design is in [`docs/DESIGN.md`](docs/DES
 ## What exists
 
 - `unsafe Region::arm(ptr: *mut u8, len, pool_pages, alias: Option<*mut u8>) -> Result<Region, Error>`: `ptr`
-  and `len` must be multiples of the page size (`page_size()`; otherwise `Error::Misaligned`), so the memory
+  must be page-aligned and `len` a multiple of the page size (`page_size()`; otherwise `Error::Misaligned`), so the memory
   comes from `mmap`, `VirtualAlloc` or a page-aligned file mapping, not from a plain `Vec`. It keeps the pages
   read-only; the first write to each faults into a handler that copies the page's baseline (its bytes before
   the write) and unprotects the page. `pool_pages` is the baseline-buffer budget, two per tracked page: up to
@@ -18,7 +18,7 @@ is safe code with no OS dependency. The design is in [`docs/DESIGN.md`](docs/DES
 - `Region::flush()`: the byte ranges written since the last flush (sorted, coalesced, byte-exact; a store of
   the value already there reports nothing).
 - `Region::set_mode(range, Mode::{Trapped, Scanned})`: per page-aligned range, switch between trapping and
-  comparing against the baseline at each flush. Every page starts `Trapped`; switching a page to `Scanned`
+  comparing against the baseline at each flush. Every tracked page starts `Trapped`; switching a page to `Scanned`
   captures a baseline then if it has none.
 - `Region::apply_remote(offset, bytes)`: write someone else's bytes through the alias and into the baseline so
   they are not reported. `Region::rebaseline(offset, len)`: take bytes already in the region as the baseline,
