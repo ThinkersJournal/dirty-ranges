@@ -54,7 +54,8 @@ pub enum Error {
         len: usize,
         region_len: usize,
     },
-    /// The arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from a thread that blocks them is never
+    /// The arming thread blocks `SIGSEGV` or `SIGBUS` (Unix: Linux, macOS and the BSDs; Windows has no such mask
+    /// and `arm` never returns this there). A store from a thread that blocks them is never
     /// handled, so a region armed from it would not protect that thread's writes; on macOS the store is retried
     /// forever. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and
     /// [`fault_signals_blocked`] is for them to call.
