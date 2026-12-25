@@ -9,7 +9,9 @@
 
 - Test only. The test harness's `Mapped::arm` still fails the test when `Region::arm` refuses, and the panic now names which of SIGSEGV and SIGBUS the arming thread blocks (test `a_refused_harness_arm_panics_naming_the_blocked_signals`, red before the change). Not breaking.
 
-- Test only. `Mapped::new` and `Mapped::arm` print a `MASK AT <step> row 28` line (steps: new entry, after open, after set_len, after map, arm entry) when the test thread blocks SIGSEGV or SIGBUS, to read at which step an intel test thread's mask becomes blocked. At arm entry it also reads the mask three times (`pthread_sigmask`, `sigprocmask`, `pthread_sigmask`) and prints all three. It never unblocks. Not breaking.
+- Test only. `Mapped::new` and `Mapped::arm` print a `MASK AT <step> row 28` line (steps: new entry, after open, after set_len, after map, arm entry) when the test thread blocks SIGSEGV or SIGBUS, to read at which step an intel test thread's mask becomes blocked. At arm entry it also reads the mask three times (`pthread_sigmask`, `sigprocmask`, `pthread_sigmask`) and prints all three.
+
+- Test only. Two experiment binaries, `tests/startup_with_dummy.rs` and `tests/startup_no_dummy.rs`, run the same six arm tests with and without a dummy test that sorts first, to read whether the macOS intel arm refusal depends on being among the first tests of a process (ROADMAP row 28). Not breaking. It never unblocks. Not breaking.
 
 ## 0.1.65
 
