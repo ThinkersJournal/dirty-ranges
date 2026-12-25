@@ -337,6 +337,36 @@ fn errno_is_preserved_across_a_fault() {
     assert_eq!(region.flush(), vec![r(0, 1)]);
 }
 
+/// A harness arm that `Region::arm` refuses (the arming thread blocks a fault signal) must fail with a message
+/// that names which signals were blocked, so a CI log says it (ROADMAP rows 28 and 29); the message is not
+/// swallowed and the test is not skipped.
+#[cfg(unix)]
+#[test]
+fn a_refused_harness_arm_panics_naming_the_blocked_signals() {
+    let joined = std::thread::spawn(|| {
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGSEGV);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        }
+        let m = Mapped::new(2);
+        let _region = m.arm(4);
+    })
+    .join();
+    let payload = joined.expect_err("arm on a thread that blocks SIGSEGV must be refused");
+    let text = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(text.contains("FaultSignalsBlocked"), "{text}");
+    assert!(
+        text.contains("SIGSEGV blocked true") && text.contains("SIGBUS blocked false"),
+        "the panic does not name the blocked signals: {text}"
+    );
+}
+
 #[cfg(dirty_ranges_conformance)]
 mod controls {
     use super::*;
