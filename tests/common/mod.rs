@@ -78,7 +78,7 @@ impl Mapped {
     }
 
     pub fn arm(&self, pool_pages: usize) -> Region {
-        report_mask_if_blocked("arm entry");
+        report_arm_entry_reads();
         #[cfg(dirty_ranges_conformance)]
         {
             use std::sync::atomic::Ordering::Relaxed;
@@ -165,6 +165,31 @@ fn report_mask_if_blocked(step: &str) {
             std::thread::current().name(),
             mask_text(bits)
         );
+    }
+}
+
+/// Row 28 diagnostic at `arm` entry: reads the mask three times, `pthread_sigmask`, `sigprocmask`, `pthread_sigmask`
+/// again, and prints all three when any shows a blocked fault signal. It only reads (board 737 A).
+fn report_arm_entry_reads() {
+    #[cfg(unix)]
+    {
+        let first = blocked_fault_signal_bits();
+        let via_sigprocmask = unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            if libc::sigprocmask(libc::SIG_BLOCK, std::ptr::null(), &mut set) != 0 {
+                usize::MAX
+            } else {
+                (libc::sigismember(&set, libc::SIGSEGV) == 1) as usize
+                    | ((libc::sigismember(&set, libc::SIGBUS) == 1) as usize) << 1
+            }
+        };
+        let again = blocked_fault_signal_bits();
+        if first != 0 || via_sigprocmask != 0 || again != 0 {
+            eprintln!(
+                "dirty-ranges: MASK AT arm entry reads row 28: thread {:?}: pthread_sigmask {first:#x}, sigprocmask {via_sigprocmask:#x}, pthread_sigmask again {again:#x}",
+                std::thread::current().name()
+            );
+        }
     }
 }
 
