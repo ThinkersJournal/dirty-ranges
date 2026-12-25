@@ -91,7 +91,15 @@ impl Mapped {
                 );
             }
         }
-        unsafe { Region::arm(self.base, self.len, pool_pages, None) }.unwrap()
+        match unsafe { Region::arm(self.base, self.len, pool_pages, None) } {
+            Ok(region) => region,
+            // A refusal is a failure, never a skip; the message says which fault signals this thread blocks.
+            Err(e) => panic!(
+                "Region::arm refused: {e:?}; arming thread {:?}: {}",
+                std::thread::current().name(),
+                mask_text(blocked_fault_signal_bits())
+            ),
+        }
     }
 
     pub fn live(&self) -> &[u8] {
@@ -126,7 +134,6 @@ static ARMED_MASK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// Which of SIGSEGV (bit 0) and SIGBUS (bit 1) the calling thread has blocked. A synchronous fault whose signal is
 /// blocked is never handled: on macOS the faulting store is retried forever (ROADMAP row 27), the livelock the
 /// row 28 dumps (page read-only, handler counters 0) look like. Not unix: 0.
-#[cfg(dirty_ranges_conformance)]
 fn blocked_fault_signal_bits() -> usize {
     #[cfg(unix)]
     unsafe {
@@ -141,8 +148,7 @@ fn blocked_fault_signal_bits() -> usize {
     0
 }
 
-/// `blocked_fault_signal_bits` as text for the `CHILD MASK` lines.
-#[cfg(dirty_ranges_conformance)]
+/// `blocked_fault_signal_bits` as text for the `CHILD MASK` lines and for a refused arm's panic.
 fn mask_text(bits: usize) -> String {
     format!(
         "SIGSEGV blocked {}, SIGBUS blocked {} (bits {bits:#x})",
