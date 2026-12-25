@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-25 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
 
 - Test and CI. `mutants.yml` takes a `timeout` input, prints jobs, timeout and target dir, keeps its gate at 13 missed with `Region::diag_dump` left out of that step, and gains a step that mutates `diag_dump` with `--cfg dirty_ranges_conformance` and fails unless every mutant is caught; a new test pins what `diag_dump` reports. ROADMAP row 7 records the 2026-12-23 mutation runs.
 - **Breaking.** `Region::arm` returns the new `Error::FaultSignalsBlocked` when the arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from such a thread is never handled, and on macOS it is retried forever; the macOS hunt's hung `macos-15-intel` rounds (ROADMAP rows 27, 28) started their test thread with both signals blocked. `Error` is now `#[non_exhaustive]`, so a caller that matches it exhaustively must add a wildcard arm; later variants will not break callers. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and `fault_signals_blocked()` is for them. README and DESIGN state the contract. The test that pinned the old behaviour is replaced (ROADMAP row 29). The version is allocated by the gate.
