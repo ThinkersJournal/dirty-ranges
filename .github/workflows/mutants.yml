@@ -4,6 +4,11 @@ name: mutants
 # Linux is the platform where the cfg(unix) mutants (fault_signals_blocked x3, on_a_thread_that_blocks) exist.
 on:
   workflow_dispatch:
+    inputs:
+      timeout:
+        description: "cargo-mutants per-mutant timeout in seconds (default 60; raise it to confirm the timeouts)"
+        required: false
+        default: "60"
   schedule:
     - cron: "17 5 * * 1"
 
@@ -25,9 +30,14 @@ jobs:
           toolchain: stable
       - run: cargo install cargo-mutants --version 27.1.0 --locked
       - name: cargo mutants
+        env:
+          MUTANT_TIMEOUT: ${{ inputs.timeout || '60' }}
         run: |
           set +e
-          cargo mutants -f src/region.rs -j 1 --timeout 60 -- --lib
+          echo "jobs: 1; timeout: ${MUTANT_TIMEOUT} s; target dir: default (target/ in the checkout)"
+          # diag_dump is cfg(dirty_ranges_conformance) code: this build does not compile it, so its mutants never
+          # apply here. The next step mutates it with the cfg on and fails unless every mutant is caught.
+          cargo mutants -f src/region.rs --exclude-re diag_dump -j 1 --timeout "${MUTANT_TIMEOUT}" -- --lib
           code=$?
           echo "cargo-mutants exit code: $code (0 = all caught, 2 = missed mutants, 3 = timeouts)"
           {
@@ -40,3 +50,18 @@ jobs:
           # Expected misses are justified in CHANGELOG 0.1.21; anything beyond them is new.
           # Baseline (run 40064979549 at fe51c75): 13 missed. Fail on any more.
           [ "$(wc -l < mutants.out/missed.txt)" -le 13 ]
+      - name: cargo mutants, cfg dirty_ranges_conformance (diag_dump)
+        env:
+          MUTANT_TIMEOUT: ${{ inputs.timeout || '60' }}
+          RUSTFLAGS: --cfg dirty_ranges_conformance
+        run: |
+          set +e
+          cargo mutants -f src/region.rs -F diag_dump -j 1 --timeout "${MUTANT_TIMEOUT}" --output cfg-out -- --lib
+          dir=cfg-out/mutants.out
+          caught=$(wc -l < $dir/caught.txt); missed=$(wc -l < $dir/missed.txt); timeout=$(wc -l < $dir/timeout.txt)
+          {
+            echo "## cargo-mutants, diag_dump, --cfg dirty_ranges_conformance, linux"
+            echo "caught: $caught  missed: $missed  timeout: $timeout"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Positive control: at least one mutant must exist (the cfg is what makes diag_dump compile), and all caught.
+          [ "$caught" -ge 1 ] && [ "$missed" -eq 0 ] && [ "$timeout" -eq 0 ]

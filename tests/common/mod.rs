@@ -45,6 +45,9 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Mapped {
     pub fn new(pages: usize) -> Mapped {
+        // Diagnostic for ROADMAP rows 28/29: a test thread that already blocks a fault signal here (before any arm)
+        // was started that way; printed only when nonzero, never changed.
+        report_mask_if_blocked("new entry");
         let page = page_size();
         let len = pages * page;
         let path = std::env::temp_dir().join(format!(
@@ -59,8 +62,11 @@ impl Mapped {
             .truncate(true)
             .open(&path)
             .unwrap();
+        report_mask_if_blocked("after open");
         file.set_len(len as u64).unwrap();
+        report_mask_if_blocked("after set_len");
         let mut map = unsafe { MmapMut::map_mut(&file).unwrap() };
+        report_mask_if_blocked("after map");
         let base = map.as_mut_ptr();
         Mapped {
             map: Some(map),
@@ -72,6 +78,7 @@ impl Mapped {
     }
 
     pub fn arm(&self, pool_pages: usize) -> Region {
+        report_mask_if_blocked("arm entry");
         #[cfg(dirty_ranges_conformance)]
         {
             use std::sync::atomic::Ordering::Relaxed;
@@ -91,7 +98,15 @@ impl Mapped {
                 );
             }
         }
-        unsafe { Region::arm(self.base, self.len, pool_pages, None) }.unwrap()
+        match unsafe { Region::arm(self.base, self.len, pool_pages, None) } {
+            Ok(region) => region,
+            // A refusal is a failure, never a skip; the message says which fault signals this thread blocks.
+            Err(e) => panic!(
+                "Region::arm refused: {e:?}; arming thread {:?}: {}",
+                std::thread::current().name(),
+                mask_text(blocked_fault_signal_bits())
+            ),
+        }
     }
 
     pub fn live(&self) -> &[u8] {
@@ -126,7 +141,6 @@ static ARMED_MASK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// Which of SIGSEGV (bit 0) and SIGBUS (bit 1) the calling thread has blocked. A synchronous fault whose signal is
 /// blocked is never handled: on macOS the faulting store is retried forever (ROADMAP row 27), the livelock the
 /// row 28 dumps (page read-only, handler counters 0) look like. Not unix: 0.
-#[cfg(dirty_ranges_conformance)]
 fn blocked_fault_signal_bits() -> usize {
     #[cfg(unix)]
     unsafe {
@@ -141,8 +155,20 @@ fn blocked_fault_signal_bits() -> usize {
     0
 }
 
-/// `blocked_fault_signal_bits` as text for the `CHILD MASK` lines.
-#[cfg(dirty_ranges_conformance)]
+/// Row 28 diagnostic: prints the calling thread's mask with the step name, only when a fault signal is blocked.
+/// It only reads; it never changes the mask (board 737 A).
+fn report_mask_if_blocked(step: &str) {
+    let bits = blocked_fault_signal_bits();
+    if bits != 0 {
+        eprintln!(
+            "dirty-ranges: MASK AT {step} row 28: thread {:?}: {}",
+            std::thread::current().name(),
+            mask_text(bits)
+        );
+    }
+}
+
+/// `blocked_fault_signal_bits` as text for the `CHILD MASK` lines and for a refused arm's panic.
 fn mask_text(bits: usize) -> String {
     format!(
         "SIGSEGV blocked {}, SIGBUS blocked {} (bits {bits:#x})",

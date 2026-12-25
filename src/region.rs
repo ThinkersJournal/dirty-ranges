@@ -11,7 +11,36 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
 /// Why a region could not be armed.
+///
+/// The enum is `#[non_exhaustive]`: a `match` needs a wildcard arm, and a later variant does not break callers.
+///
+/// ```
+/// fn kind(e: &dirty_ranges::Error) -> &'static str {
+///     match e {
+///         dirty_ranges::Error::FaultSignalsBlocked => "blocked",
+///         _ => "other",
+///     }
+/// }
+/// assert_eq!(kind(&dirty_ranges::Error::NoAlias), "other");
+/// ```
+///
+/// Without the wildcard arm it does not compile (this pins `#[non_exhaustive]`; the example above is the same
+/// match with the wildcard, so the failure below is the missing arm and not a typo):
+///
+/// ```compile_fail
+/// fn kind(e: &dirty_ranges::Error) -> &'static str {
+///     match e {
+///         dirty_ranges::Error::Misaligned { .. } => "a",
+///         dirty_ranges::Error::RegistryFull => "b",
+///         dirty_ranges::Error::NoAlias => "c",
+///         dirty_ranges::Error::OutOfRegion { .. } => "d",
+///         dirty_ranges::Error::FaultSignalsBlocked => "e",
+///         dirty_ranges::Error::Os(_) => "f",
+///     }
+/// }
+/// ```
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The pointer or length is not a whole number of OS pages.
     Misaligned { page_size: usize },
@@ -25,6 +54,12 @@ pub enum Error {
         len: usize,
         region_len: usize,
     },
+    /// The arming thread blocks `SIGSEGV` or `SIGBUS` (Unix: Linux, macOS and the BSDs; `arm` returns this only on
+    /// Unix targets, the check is compiled out elsewhere). A store from a thread that blocks them is never
+    /// handled, so a region armed from it would not protect that thread's writes; on macOS the store is retried
+    /// forever. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and
+    /// [`fault_signals_blocked`] is for them to call.
+    FaultSignalsBlocked,
     /// An operating-system call failed.
     Os(std::io::Error),
 }
@@ -50,6 +85,10 @@ impl core::fmt::Display for Error {
             } => write!(
                 f,
                 "{len} bytes at offset {offset} are outside the {region_len}-byte region"
+            ),
+            Self::FaultSignalsBlocked => write!(
+                f,
+                "the arming thread blocks SIGSEGV or SIGBUS, so writes from it cannot be trapped"
             ),
             Self::Os(e) => write!(f, "operating system error: {e}"),
         }
@@ -278,10 +317,12 @@ unsafe fn handle(inner: &Inner, addr: usize) -> Option<Fault> {
 /// Whether the calling thread blocks `SIGSEGV` or `SIGBUS`.
 ///
 /// **A thread that blocks them must not write to a trapped region.** The kernel cannot deliver the fault to
-/// the handler, so it kills the process (Linux with `SIGSEGV`, macOS with `SIGKILL`). That is fatal and loud,
-/// never silent corruption, and it is tested (`a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal`).
-/// `Region::arm` does not look at the arming thread's mask, because the threads that matter are the writers,
-/// which it cannot see: call this on a thread you are about to let write if its mask is not under your control.
+/// the handler. On Linux it kills the process with `SIGSEGV` (tested:
+/// `a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal`). On macOS the store is retried forever, a hang
+/// (README "Known limits"; NOT TESTED there). Neither is silent corruption.
+/// `Region::arm` refuses the thread it is called on when that thread blocks them ([`Error::FaultSignalsBlocked`]),
+/// but it cannot see the threads that write later: call this on a thread you are about to let write if its mask
+/// is not under your control.
 #[cfg(unix)]
 pub fn fault_signals_blocked() -> bool {
     let (segv, bus) = sys::blocked_fault_signals();
@@ -290,8 +331,9 @@ pub fn fault_signals_blocked() -> bool {
 
 /// A memory region whose writes are trapped page by page.
 ///
-/// Every thread that writes to the region must leave `SIGSEGV` and `SIGBUS` unblocked; see
-/// `fault_signals_blocked` (Unix).
+/// Every thread that writes to the region must leave `SIGSEGV` and `SIGBUS` unblocked. `arm` checks the arming
+/// thread (Unix, [`Error::FaultSignalsBlocked`]); the writers are the caller's to check with
+/// `fault_signals_blocked`.
 pub struct Region {
     inner: *mut Inner,
     slot: usize,
@@ -331,6 +373,10 @@ impl Region {
         let page = sys::page_size();
         if !(ptr as usize).is_multiple_of(page) || !len.is_multiple_of(page) {
             return Err(Error::Misaligned { page_size: page });
+        }
+        #[cfg(unix)]
+        if fault_signals_blocked() {
+            return Err(Error::FaultSignalsBlocked);
         }
         let armed = (len / page).min(pool_pages / 2);
         let pool_len = armed * 2 * page;
@@ -796,76 +842,95 @@ mod tests {
 
     #[test]
     fn an_untouched_region_reports_nothing() {
-        let m = Map::new(4);
-        let mut region = m.arm(8);
-        assert_eq!(region.flush(), vec![]);
+        must_finish("an_untouched_region_reports_nothing", || {
+            let m = Map::new(4);
+            let mut region = m.arm(8);
+            assert_eq!(region.flush(), vec![]);
+        });
     }
 
     #[test]
     fn one_written_byte_is_reported_once() {
-        let m = Map::new(4);
-        let mut region = m.arm(8);
-        m.write(10, 1);
-        assert_eq!(region.flush(), vec![r(10, 1)]);
-        assert_eq!(region.flush(), vec![]);
+        must_finish("one_written_byte_is_reported_once", || {
+            let m = Map::new(4);
+            let mut region = m.arm(8);
+            m.write(10, 1);
+            assert_eq!(region.flush(), vec![r(10, 1)]);
+            assert_eq!(region.flush(), vec![]);
+        });
     }
 
     #[test]
     fn a_write_after_a_flush_is_trapped_again() {
-        let m = Map::new(4);
-        let mut region = m.arm(8);
-        m.write(10, 1);
-        assert_eq!(region.flush(), vec![r(10, 1)]);
-        m.write(10, 2);
-        m.write(20, 3);
-        assert_eq!(region.flush(), vec![r(10, 1), r(20, 1)]);
+        must_finish("a_write_after_a_flush_is_trapped_again", || {
+            let m = Map::new(4);
+            let mut region = m.arm(8);
+            m.write(10, 1);
+            assert_eq!(region.flush(), vec![r(10, 1)]);
+            m.write(10, 2);
+            m.write(20, 3);
+            assert_eq!(region.flush(), vec![r(10, 1), r(20, 1)]);
+        });
     }
 
     #[test]
     fn storing_the_value_already_there_reports_nothing() {
-        let m = Map::new(2);
-        m.write(5, 7);
-        let mut region = m.arm(4);
-        m.write(5, 7);
-        assert_eq!(region.flush(), vec![]);
+        must_finish("storing_the_value_already_there_reports_nothing", || {
+            let m = Map::new(2);
+            m.write(5, 7);
+            let mut region = m.arm(4);
+            m.write(5, 7);
+            assert_eq!(region.flush(), vec![]);
+        });
     }
 
     #[test]
     fn a_write_that_is_undone_before_the_flush_reports_nothing() {
-        let m = Map::new(2);
-        let mut region = m.arm(4);
-        m.write(5, 9);
-        m.write(5, 0);
-        assert_eq!(region.flush(), vec![]);
+        must_finish(
+            "a_write_that_is_undone_before_the_flush_reports_nothing",
+            || {
+                let m = Map::new(2);
+                let mut region = m.arm(4);
+                m.write(5, 9);
+                m.write(5, 0);
+                assert_eq!(region.flush(), vec![]);
+            },
+        );
     }
 
     #[test]
     fn writes_in_different_pages_give_separate_ranges() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(8);
-        m.write(page * 2 + 3, 1);
-        m.write(1, 1);
-        assert_eq!(region.flush(), vec![r(1, 1), r(page * 2 + 3, 1)]);
+        must_finish("writes_in_different_pages_give_separate_ranges", || {
+            let m = Map::new(4);
+            let page = m.page();
+            let mut region = m.arm(8);
+            m.write(page * 2 + 3, 1);
+            m.write(1, 1);
+            assert_eq!(region.flush(), vec![r(1, 1), r(page * 2 + 3, 1)]);
+        });
     }
 
     #[test]
     fn a_run_crossing_a_page_boundary_is_one_range() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        m.write(page - 2, 1);
-        m.write(page - 1, 1);
-        m.write(page, 1);
-        m.write(page + 1, 1);
-        assert_eq!(region.flush(), vec![r(page - 2, 4)]);
+        must_finish("a_run_crossing_a_page_boundary_is_one_range", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            m.write(page - 2, 1);
+            m.write(page - 1, 1);
+            m.write(page, 1);
+            m.write(page + 1, 1);
+            assert_eq!(region.flush(), vec![r(page - 2, 4)]);
+        });
     }
 
     #[test]
     fn the_page_size_is_the_runtime_one() {
-        let m = Map::new(1);
-        let region = m.arm(2);
-        assert_eq!(region.page_size(), m.page());
+        must_finish("the_page_size_is_the_runtime_one", || {
+            let m = Map::new(1);
+            let region = m.arm(2);
+            assert_eq!(region.page_size(), m.page());
+        });
     }
 
     #[cfg(unix)]
@@ -903,85 +968,175 @@ mod tests {
         assert!(!fault_signals_blocked(), "the block was one thread's");
     }
 
-    /// Arming does not look at the arming thread's mask: what is fatal is a *writer* thread that blocks the
-    /// signals, and `arm` cannot see the writers. Callers query `fault_signals_blocked` where they care.
+    /// `arm` refuses a thread that blocks `SIGSEGV` or `SIGBUS` (ROADMAP row 29): a store from such a thread is
+    /// never handled, and on macOS it is retried forever. It checks only the arming thread; writers on other
+    /// threads cannot be seen from here (`fault_signals_blocked` is theirs to call).
     #[cfg(unix)]
     #[test]
-    fn arming_does_not_depend_on_the_arming_threads_signal_mask() {
-        let m = std::sync::Arc::new(Map::new(2));
-        let m2 = m.clone();
-        on_a_thread_that_blocks(libc::SIGSEGV, move || {
-            assert!(unsafe { Region::arm(m2.ptr, m2.len, 4, None) }.is_ok());
-        });
+    fn arming_on_a_thread_that_blocks_a_fault_signal_is_refused() {
+        must_finish(
+            "arming_on_a_thread_that_blocks_a_fault_signal_is_refused",
+            || {
+                for sig in [libc::SIGSEGV, libc::SIGBUS] {
+                    let m = std::sync::Arc::new(Map::new(2));
+                    let m2 = m.clone();
+                    let refused = std::sync::Arc::new(AtomicUsize::new(0));
+                    let r2 = refused.clone();
+                    on_a_thread_that_blocks(sig, move || {
+                        let e = unsafe { Region::arm(m2.ptr, m2.len, 4, None) }
+                            .err()
+                            .expect("arming on a thread that blocks the fault signals must fail");
+                        assert!(matches!(e, Error::FaultSignalsBlocked), "{e:?}");
+                        r2.fetch_add(1, Ordering::Relaxed);
+                    });
+                    assert_eq!(refused.load(Ordering::Relaxed), 1, "signal {sig}");
+                    // Positive control: the same call on a thread that blocks nothing succeeds, so the refusal above is
+                    // the mask and not the arguments, and the refusal left nothing registered.
+                    assert!(unsafe { Region::arm(m.ptr, m.len, 4, None) }.is_ok());
+                }
+            },
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_refusal_names_the_signals() {
+        let text = Error::FaultSignalsBlocked.to_string();
+        assert!(
+            text.contains("SIGSEGV") && text.contains("SIGBUS"),
+            "{text}"
+        );
+    }
+
+    /// Pins what a reader of a hang log needs from `diag_dump` (ROADMAP row 55): one line per armed page, with the
+    /// page's state and every counter label, and the right state for a known region. The counters are process-wide
+    /// per page index, so other tests move them: only a floor is asserted for the page this test wrote.
+    #[cfg(dirty_ranges_conformance)]
+    #[test]
+    fn the_hang_diagnostic_reports_each_armed_page_with_its_state_and_counters() {
+        must_finish(
+            "the_hang_diagnostic_reports_each_armed_page_with_its_state_and_counters",
+            || {
+                let m = Map::new(2);
+                let page = m.page();
+                let region = m.arm(4);
+                m.write(page, 1);
+                let dump = region.diag_dump();
+                let lines: Vec<&str> = dump.lines().collect();
+                assert_eq!(lines.len(), 2, "one line per armed page: {dump:?}");
+                for (p, line) in lines.iter().enumerate() {
+                    assert!(line.contains(&format!("page {p}:")), "{line}");
+                    for label in [
+                        "state",
+                        "valid",
+                        "current",
+                        "scanned",
+                        "faults",
+                        "captures",
+                        "dirty_resumes",
+                        "claims",
+                    ] {
+                        assert!(line.contains(label), "{label} missing: {line}");
+                    }
+                }
+                assert!(lines[0].contains("state Clean"), "{}", lines[0]);
+                assert!(lines[1].contains("state Dirty"), "{}", lines[1]);
+                let faults: u64 = lines[1]
+                    .split("faults ")
+                    .nth(1)
+                    .and_then(|rest| rest.split(' ').next())
+                    .and_then(|n| n.parse().ok())
+                    .expect("a fault count on the written page's line");
+                assert!(faults >= 1, "the written page faulted: {}", lines[1]);
+            },
+        );
     }
 
     #[test]
     fn a_misaligned_pointer_is_refused() {
-        let m = Map::new(2);
-        let e = unsafe { Region::arm(m.ptr.add(1), m.page(), 4, None) }
-            .err()
-            .unwrap();
-        assert!(matches!(e, Error::Misaligned { .. }));
+        must_finish("a_misaligned_pointer_is_refused", || {
+            let m = Map::new(2);
+            let e = unsafe { Region::arm(m.ptr.add(1), m.page(), 4, None) }
+                .err()
+                .unwrap();
+            assert!(matches!(e, Error::Misaligned { .. }));
+        });
     }
 
     #[test]
     fn a_length_that_is_not_whole_pages_is_refused() {
-        let m = Map::new(2);
-        let e = unsafe { Region::arm(m.ptr, m.page() + 1, 4, None) }
-            .err()
-            .unwrap();
-        assert!(matches!(e, Error::Misaligned { .. }));
+        must_finish("a_length_that_is_not_whole_pages_is_refused", || {
+            let m = Map::new(2);
+            let e = unsafe { Region::arm(m.ptr, m.page() + 1, 4, None) }
+                .err()
+                .unwrap();
+            assert!(matches!(e, Error::Misaligned { .. }));
+        });
     }
 
     #[test]
     fn a_small_pool_arms_only_what_it_can_hold_and_leaves_the_rest_writable() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(4); // two pages' worth of double buffers
-        assert_eq!(region.armed_pages(), 2);
-        m.write(0, 1); // armed page
-        m.write(page * 3, 1); // unarmed page: writable and untracked, must not crash
-        assert_eq!(region.flush(), vec![r(0, 1)]);
+        must_finish(
+            "a_small_pool_arms_only_what_it_can_hold_and_leaves_the_rest_writable",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let mut region = m.arm(4); // two pages' worth of double buffers
+                assert_eq!(region.armed_pages(), 2);
+                m.write(0, 1); // armed page
+                m.write(page * 3, 1); // unarmed page: writable and untracked, must not crash
+                assert_eq!(region.flush(), vec![r(0, 1)]);
+            },
+        );
     }
 
     #[test]
     fn dropping_a_region_makes_its_pages_writable_again() {
-        let m = Map::new(2);
-        let region = m.arm(4);
-        drop(region);
-        m.write(0, 5); // would fault fatally if the pages were still read-only
-        assert_eq!(m.read(0), 5);
+        must_finish("dropping_a_region_makes_its_pages_writable_again", || {
+            let m = Map::new(2);
+            let region = m.arm(4);
+            drop(region);
+            m.write(0, 5); // would fault fatally if the pages were still read-only
+            assert_eq!(m.read(0), 5);
+        });
     }
 
     #[test]
     fn two_regions_in_one_process_are_tracked_independently() {
-        let a = Map::new(2);
-        let b = Map::new(2);
-        let mut ra = a.arm(4);
-        let mut rb = b.arm(4);
-        a.write(1, 1);
-        b.write(2, 1);
-        b.write(3, 1);
-        assert_eq!(ra.flush(), vec![r(1, 1)]);
-        assert_eq!(rb.flush(), vec![r(2, 2)]);
+        must_finish(
+            "two_regions_in_one_process_are_tracked_independently",
+            || {
+                let a = Map::new(2);
+                let b = Map::new(2);
+                let mut ra = a.arm(4);
+                let mut rb = b.arm(4);
+                a.write(1, 1);
+                b.write(2, 1);
+                b.write(3, 1);
+                assert_eq!(ra.flush(), vec![r(1, 1)]);
+                assert_eq!(rb.flush(), vec![r(2, 2)]);
+            },
+        );
     }
 
     #[test]
     fn writers_on_many_threads_are_all_seen() {
-        let m = std::sync::Arc::new(Map::new(16));
-        let page = m.page();
-        let mut region = m.arm(32);
-        let handles: Vec<_> = (0..16)
-            .map(|t| {
-                let m = m.clone();
-                std::thread::spawn(move || m.write(t * page + 7, 1))
-            })
-            .collect();
-        for h in handles {
-            h.join().unwrap();
-        }
-        let want: Vec<Range> = (0..16).map(|t| r(t * page + 7, 1)).collect();
-        assert_eq!(region.flush(), want);
+        must_finish("writers_on_many_threads_are_all_seen", || {
+            let m = std::sync::Arc::new(Map::new(16));
+            let page = m.page();
+            let mut region = m.arm(32);
+            let handles: Vec<_> = (0..16)
+                .map(|t| {
+                    let m = m.clone();
+                    std::thread::spawn(move || m.write(t * page + 7, 1))
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            let want: Vec<Range> = (0..16).map(|t| r(t * page + 7, 1)).collect();
+            assert_eq!(region.flush(), want);
+        });
     }
 
     /// One file mapped twice, so the second mapping is a true writable alias of the first.
@@ -1032,353 +1187,515 @@ mod tests {
         }
     }
 
+    /// Run `f` on its own thread and fail, not hang, if it has not finished in five seconds. A mutant that turns
+    /// a retry loop into a non-terminating one used to be detected only by a hung test run (ROADMAP row 7); this
+    /// makes it a failing assertion. The thread owns everything `f` touches, so a thread left spinning after the
+    /// failure never reads memory that was freed.
+    fn must_finish(what: &str, f: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            f();
+            let _ = tx.send(());
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("{what} did not finish within 5 s (a non-terminating loop)")
+            }
+            // Finished, or the closure panicked: hand its own panic on unchanged.
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if let Err(e) = handle.join() {
+                    std::panic::resume_unwind(e);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn apply_remote_to_an_untracked_page_finishes() {
+        // Only the outer chunk loop runs: page 1 is not armed, so no retry loop is involved.
+        must_finish("apply_remote to an untracked page", || {
+            let mut m = Aliased::new(2);
+            let mut region = m.arm(2);
+            assert_eq!(region.armed_pages(), 1);
+            let page = os_page();
+            region.apply_remote(page + 3, &[7, 8]).unwrap();
+            assert_eq!((m.read(page + 3), m.read(page + 4)), (7, 8));
+        });
+    }
+
+    #[test]
+    fn apply_remote_to_a_clean_page_finishes() {
+        // A clean page takes the begin_capture retry loop: the capture must succeed on the first try.
+        must_finish("apply_remote to a clean page", || {
+            let mut m = Aliased::new(2);
+            let mut region = m.arm(4);
+            region.apply_remote(5, &[1, 2, 3]).unwrap();
+            assert_eq!((m.read(5), m.read(6), m.read(7)), (1, 2, 3));
+            assert_eq!(region.flush(), vec![]);
+        });
+    }
+
+    #[test]
+    fn switching_a_clean_page_to_scanned_finishes() {
+        must_finish("set_mode of a clean page", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            region.set_mode(0..page, Mode::Scanned).unwrap();
+            m.write(0, 1);
+            assert_eq!(region.flush(), vec![r(0, 1)]);
+        });
+    }
+
     #[test]
     fn a_remote_write_lands_in_the_region_and_is_not_reported() {
-        let mut m = Aliased::new(2);
-        let mut region = m.arm(4);
-        region.apply_remote(5, &[1, 2, 3]).unwrap();
-        assert_eq!((m.read(5), m.read(6), m.read(7)), (1, 2, 3));
-        assert_eq!(region.flush(), vec![]);
+        must_finish(
+            "a_remote_write_lands_in_the_region_and_is_not_reported",
+            || {
+                let mut m = Aliased::new(2);
+                let mut region = m.arm(4);
+                region.apply_remote(5, &[1, 2, 3]).unwrap();
+                assert_eq!((m.read(5), m.read(6), m.read(7)), (1, 2, 3));
+                assert_eq!(region.flush(), vec![]);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_to_a_page_with_a_baseline_is_not_reported() {
-        let mut m = Aliased::new(2);
-        let mut region = m.arm(4);
-        m.write(0, 9);
-        assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 now has a captured baseline
-        region.apply_remote(8, &[4, 4]).unwrap();
-        assert_eq!(region.flush(), vec![]);
-        assert_eq!(m.read(9), 4);
+        must_finish(
+            "a_remote_write_to_a_page_with_a_baseline_is_not_reported",
+            || {
+                let mut m = Aliased::new(2);
+                let mut region = m.arm(4);
+                m.write(0, 9);
+                assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 now has a captured baseline
+                region.apply_remote(8, &[4, 4]).unwrap();
+                assert_eq!(region.flush(), vec![]);
+                assert_eq!(m.read(9), 4);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_to_a_dirty_page_leaves_the_local_write_reported() {
-        let mut m = Aliased::new(1);
-        let mut region = m.arm(2);
-        m.write(0, 7);
-        region.apply_remote(16, &[5; 4]).unwrap();
-        assert_eq!(region.flush(), vec![r(0, 1)]);
-        assert_eq!(m.read(18), 5);
+        must_finish(
+            "a_remote_write_to_a_dirty_page_leaves_the_local_write_reported",
+            || {
+                let mut m = Aliased::new(1);
+                let mut region = m.arm(2);
+                m.write(0, 7);
+                region.apply_remote(16, &[5; 4]).unwrap();
+                assert_eq!(region.flush(), vec![r(0, 1)]);
+                assert_eq!(m.read(18), 5);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_across_pages_and_into_untracked_pages_lands() {
-        let mut m = Aliased::new(3);
-        let page = os_page();
-        let mut region = m.arm(2); // one tracked page, two untracked
-        region.apply_remote(page - 2, &[1, 2, 3, 4]).unwrap();
-        assert_eq!(m.read(page - 1), 2);
-        assert_eq!(m.read(page + 1), 4);
-        assert_eq!(region.flush(), vec![]);
+        must_finish(
+            "a_remote_write_across_pages_and_into_untracked_pages_lands",
+            || {
+                let mut m = Aliased::new(3);
+                let page = os_page();
+                let mut region = m.arm(2); // one tracked page, two untracked
+                region.apply_remote(page - 2, &[1, 2, 3, 4]).unwrap();
+                assert_eq!(m.read(page - 1), 2);
+                assert_eq!(m.read(page + 1), 4);
+                assert_eq!(region.flush(), vec![]);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_outside_the_region_is_refused_and_writes_nothing() {
-        let mut m = Aliased::new(1);
-        let len = m.view.len();
-        let mut region = m.arm(2);
-        assert!(matches!(
-            region.apply_remote(len - 1, &[1, 2]),
-            Err(Error::OutOfRegion { .. })
-        ));
-        assert!(region.apply_remote(usize::MAX, &[1, 2]).is_err());
-        assert_eq!(m.read(len - 1), 0);
+        must_finish(
+            "a_remote_write_outside_the_region_is_refused_and_writes_nothing",
+            || {
+                let mut m = Aliased::new(1);
+                let len = m.view.len();
+                let mut region = m.arm(2);
+                assert!(matches!(
+                    region.apply_remote(len - 1, &[1, 2]),
+                    Err(Error::OutOfRegion { .. })
+                ));
+                assert!(region.apply_remote(usize::MAX, &[1, 2]).is_err());
+                assert_eq!(m.read(len - 1), 0);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_needs_an_alias() {
-        let m = Map::new(1);
-        let mut region = m.arm(2);
-        assert!(matches!(region.apply_remote(0, &[1]), Err(Error::NoAlias)));
+        must_finish("a_remote_write_needs_an_alias", || {
+            let m = Map::new(1);
+            let mut region = m.arm(2);
+            assert!(matches!(region.apply_remote(0, &[1]), Err(Error::NoAlias)));
+        });
     }
 
     #[test]
     fn flush_into_appends_to_the_buffer_and_leaves_nothing_pending() {
-        let m = Map::new(4);
-        let mut region = m.arm(8);
-        let mut out = vec![r(1000, 4)];
-        m.write(10, 1);
-        region.flush_into(&mut out);
-        assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
-        // Nothing is left pending: an unchanged region appends nothing, and `flush` is empty.
-        region.flush_into(&mut out);
-        assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
-        assert_eq!(region.flush(), vec![]);
-        // The page was re-armed, so a later write is seen.
-        m.write(20, 2);
-        assert_eq!(region.flush(), vec![r(20, 1)]);
+        must_finish(
+            "flush_into_appends_to_the_buffer_and_leaves_nothing_pending",
+            || {
+                let m = Map::new(4);
+                let mut region = m.arm(8);
+                let mut out = vec![r(1000, 4)];
+                m.write(10, 1);
+                region.flush_into(&mut out);
+                assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
+                // Nothing is left pending: an unchanged region appends nothing, and `flush` is empty.
+                region.flush_into(&mut out);
+                assert_eq!(out, vec![r(1000, 4), r(10, 1)]);
+                assert_eq!(region.flush(), vec![]);
+                // The page was re-armed, so a later write is seen.
+                m.write(20, 2);
+                assert_eq!(region.flush(), vec![r(20, 1)]);
+            },
+        );
     }
 
     #[test]
     fn disarm_makes_the_pages_writable() {
-        let m = Map::new(2);
-        let region = m.arm(4);
-        region.disarm().unwrap();
-        m.write(0, 1); // would fault into a dead region if the pages were still read-only
-        assert_eq!(m.read(0), 1);
+        must_finish("disarm_makes_the_pages_writable", || {
+            let m = Map::new(2);
+            let region = m.arm(4);
+            region.disarm().unwrap();
+            m.write(0, 1); // would fault into a dead region if the pages were still read-only
+            assert_eq!(m.read(0), 1);
+        });
     }
 
     #[test]
     fn a_scanned_page_reports_its_writes_once() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        region.set_mode(0..page, Mode::Scanned).unwrap();
-        m.write(10, 1);
-        m.write(11, 1);
-        assert_eq!(region.flush(), vec![r(10, 2)]);
-        assert_eq!(region.flush(), vec![]);
-        m.write(10, 2);
-        assert_eq!(region.flush(), vec![r(10, 1)]);
+        must_finish("a_scanned_page_reports_its_writes_once", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            region.set_mode(0..page, Mode::Scanned).unwrap();
+            m.write(10, 1);
+            m.write(11, 1);
+            assert_eq!(region.flush(), vec![r(10, 2)]);
+            assert_eq!(region.flush(), vec![]);
+            m.write(10, 2);
+            assert_eq!(region.flush(), vec![r(10, 1)]);
+        });
     }
 
     #[test]
     fn a_scanned_page_ignores_a_store_of_the_value_already_there() {
-        let m = Map::new(1);
-        m.write(3, 5);
-        let mut region = m.arm(2);
-        region.set_mode(0..m.page(), Mode::Scanned).unwrap();
-        m.write(3, 5);
-        assert_eq!(region.flush(), vec![]);
+        must_finish(
+            "a_scanned_page_ignores_a_store_of_the_value_already_there",
+            || {
+                let m = Map::new(1);
+                m.write(3, 5);
+                let mut region = m.arm(2);
+                region.set_mode(0..m.page(), Mode::Scanned).unwrap();
+                m.write(3, 5);
+                assert_eq!(region.flush(), vec![]);
+            },
+        );
     }
 
     #[test]
     fn a_write_made_before_switching_to_scanned_is_still_reported() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        m.write(7, 1); // page 0 is Dirty
-        region.set_mode(0..page, Mode::Scanned).unwrap();
-        m.write(page + 7, 1); // page 1 stays trapped
-        assert_eq!(region.flush(), vec![r(7, 1), r(page + 7, 1)]);
+        must_finish(
+            "a_write_made_before_switching_to_scanned_is_still_reported",
+            || {
+                let m = Map::new(2);
+                let page = m.page();
+                let mut region = m.arm(4);
+                m.write(7, 1); // page 0 is Dirty
+                region.set_mode(0..page, Mode::Scanned).unwrap();
+                m.write(page + 7, 1); // page 1 stays trapped
+                assert_eq!(region.flush(), vec![r(7, 1), r(page + 7, 1)]);
+            },
+        );
     }
 
     #[test]
     fn a_write_made_while_scanned_survives_the_switch_back_to_trapped() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        region.set_mode(0..page * 2, Mode::Scanned).unwrap();
-        m.write(5, 1);
-        region.set_mode(0..page * 2, Mode::Trapped).unwrap();
-        assert_eq!(region.flush(), vec![r(5, 1)]);
-        assert_eq!(region.flush(), vec![]);
-        m.write(6, 1); // trapped again: must fault, not slip by
-        assert_eq!(region.flush(), vec![r(6, 1)]);
+        must_finish(
+            "a_write_made_while_scanned_survives_the_switch_back_to_trapped",
+            || {
+                let m = Map::new(2);
+                let page = m.page();
+                let mut region = m.arm(4);
+                region.set_mode(0..page * 2, Mode::Scanned).unwrap();
+                m.write(5, 1);
+                region.set_mode(0..page * 2, Mode::Trapped).unwrap();
+                assert_eq!(region.flush(), vec![r(5, 1)]);
+                assert_eq!(region.flush(), vec![]);
+                m.write(6, 1); // trapped again: must fault, not slip by
+                assert_eq!(region.flush(), vec![r(6, 1)]);
+            },
+        );
     }
 
     #[test]
     fn scanned_and_trapped_pages_side_by_side_coalesce_across_the_boundaries() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(8);
-        region.set_mode(page..page * 2, Mode::Scanned).unwrap();
-        for at in [page - 1, page, page * 2 - 1, page * 2, page * 3] {
-            m.write(at, 1);
-        }
-        assert_eq!(
-            region.flush(),
-            vec![r(page - 1, 2), r(page * 2 - 1, 2), r(page * 3, 1)]
+        must_finish(
+            "scanned_and_trapped_pages_side_by_side_coalesce_across_the_boundaries",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let mut region = m.arm(8);
+                region.set_mode(page..page * 2, Mode::Scanned).unwrap();
+                for at in [page - 1, page, page * 2 - 1, page * 2, page * 3] {
+                    m.write(at, 1);
+                }
+                assert_eq!(
+                    region.flush(),
+                    vec![r(page - 1, 2), r(page * 2 - 1, 2), r(page * 3, 1)]
+                );
+                m.write(page * 2 + 1, 1);
+                m.write(page + 1, 1);
+                assert_eq!(region.flush(), vec![r(page + 1, 1), r(page * 2 + 1, 1)]);
+            },
         );
-        m.write(page * 2 + 1, 1);
-        m.write(page + 1, 1);
-        assert_eq!(region.flush(), vec![r(page + 1, 1), r(page * 2 + 1, 1)]);
     }
 
     #[test]
     fn switching_to_the_mode_a_page_is_in_changes_nothing() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        region.set_mode(0..page * 2, Mode::Trapped).unwrap();
-        m.write(1, 1);
-        region.set_mode(page..page * 2, Mode::Scanned).unwrap();
-        region.set_mode(page..page * 2, Mode::Scanned).unwrap();
-        region.set_mode(0..0, Mode::Scanned).unwrap();
-        assert_eq!(region.flush(), vec![r(1, 1)]);
+        must_finish("switching_to_the_mode_a_page_is_in_changes_nothing", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            region.set_mode(0..page * 2, Mode::Trapped).unwrap();
+            m.write(1, 1);
+            region.set_mode(page..page * 2, Mode::Scanned).unwrap();
+            region.set_mode(page..page * 2, Mode::Scanned).unwrap();
+            region.set_mode(0..0, Mode::Scanned).unwrap();
+            assert_eq!(region.flush(), vec![r(1, 1)]);
+        });
     }
 
     #[test]
     fn set_mode_refuses_a_range_that_is_not_whole_pages() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        assert!(matches!(
-            region.set_mode(1..page, Mode::Scanned),
-            Err(Error::Misaligned { .. })
-        ));
-        assert!(matches!(
-            region.set_mode(0..page + 1, Mode::Scanned),
-            Err(Error::Misaligned { .. })
-        ));
+        must_finish("set_mode_refuses_a_range_that_is_not_whole_pages", || {
+            let m = Map::new(2);
+            let page = m.page();
+            let mut region = m.arm(4);
+            assert!(matches!(
+                region.set_mode(1..page, Mode::Scanned),
+                Err(Error::Misaligned { .. })
+            ));
+            assert!(matches!(
+                region.set_mode(0..page + 1, Mode::Scanned),
+                Err(Error::Misaligned { .. })
+            ));
+        });
     }
 
     #[test]
     fn set_mode_refuses_pages_that_are_not_tracked_and_changes_nothing() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(4); // two tracked pages
-        assert_eq!(region.armed_pages(), 2);
-        assert!(matches!(
-            region.set_mode(page..page * 3, Mode::Scanned),
-            Err(Error::OutOfRegion { region_len, .. }) if region_len == page * 2
-        ));
-        assert!(matches!(
-            region.set_mode(page * 2..page, Mode::Scanned),
-            Err(Error::OutOfRegion { .. })
-        ));
-        m.write(page + 1, 1); // page 1 is still trapped
-        assert_eq!(region.flush(), vec![r(page + 1, 1)]);
+        must_finish(
+            "set_mode_refuses_pages_that_are_not_tracked_and_changes_nothing",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let mut region = m.arm(4); // two tracked pages
+                assert_eq!(region.armed_pages(), 2);
+                assert!(matches!(
+                    region.set_mode(page..page * 3, Mode::Scanned),
+                    Err(Error::OutOfRegion { region_len, .. }) if region_len == page * 2
+                ));
+                assert!(matches!(
+                    region.set_mode(page * 2..page, Mode::Scanned),
+                    Err(Error::OutOfRegion { .. })
+                ));
+                m.write(page + 1, 1); // page 1 is still trapped
+                assert_eq!(region.flush(), vec![r(page + 1, 1)]);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_to_a_scanned_page_is_not_reported() {
-        let mut m = Aliased::new(2);
-        let page = os_page();
-        let mut region = m.arm(4);
-        region.set_mode(0..page, Mode::Scanned).unwrap();
-        m.write(0, 9);
-        region.apply_remote(8, &[4, 4]).unwrap();
-        assert_eq!(region.flush(), vec![r(0, 1)]);
-        assert_eq!(m.read(9), 4);
+        must_finish("a_remote_write_to_a_scanned_page_is_not_reported", || {
+            let mut m = Aliased::new(2);
+            let page = os_page();
+            let mut region = m.arm(4);
+            region.set_mode(0..page, Mode::Scanned).unwrap();
+            m.write(0, 9);
+            region.apply_remote(8, &[4, 4]).unwrap();
+            assert_eq!(region.flush(), vec![r(0, 1)]);
+            assert_eq!(m.read(9), 4);
+        });
     }
 
     #[test]
     fn a_scanned_page_can_be_written_from_many_threads_while_flushing() {
-        let m = std::sync::Arc::new(Map::new(2));
-        let page = m.page();
-        let mut region = m.arm(4);
-        region.set_mode(0..page, Mode::Scanned).unwrap();
-        let writers: Vec<_> = (0..4)
-            .map(|t| {
-                let m = m.clone();
-                std::thread::spawn(move || {
-                    for i in 0..200 {
-                        m.write(t * 16 + i % 16, 1 + (i % 200) as u8);
-                        m.write(page + t * 16, 1 + (i % 200) as u8);
-                    }
-                })
-            })
-            .collect();
-        let mut seen = vec![];
-        while writers.iter().any(|w| !w.is_finished()) {
-            seen.extend(region.flush());
-        }
-        for w in writers {
-            w.join().unwrap();
-        }
-        seen.extend(region.flush());
-        let mut touched = vec![false; page * 2];
-        for rg in &seen {
-            touched[rg.offset..rg.offset + rg.len].fill(true);
-        }
-        for t in 0..4 {
-            assert!(touched[t * 16], "thread {t}'s scanned-page write was lost");
-            assert!(
-                touched[page + t * 16],
-                "thread {t}'s trapped-page write was lost"
-            );
-        }
+        must_finish(
+            "a_scanned_page_can_be_written_from_many_threads_while_flushing",
+            || {
+                let m = std::sync::Arc::new(Map::new(2));
+                let page = m.page();
+                let mut region = m.arm(4);
+                region.set_mode(0..page, Mode::Scanned).unwrap();
+                let writers: Vec<_> = (0..4)
+                    .map(|t| {
+                        let m = m.clone();
+                        std::thread::spawn(move || {
+                            for i in 0..200 {
+                                m.write(t * 16 + i % 16, 1 + (i % 200) as u8);
+                                m.write(page + t * 16, 1 + (i % 200) as u8);
+                            }
+                        })
+                    })
+                    .collect();
+                let mut seen = vec![];
+                while writers.iter().any(|w| !w.is_finished()) {
+                    seen.extend(region.flush());
+                }
+                for w in writers {
+                    w.join().unwrap();
+                }
+                seen.extend(region.flush());
+                let mut touched = vec![false; page * 2];
+                for rg in &seen {
+                    touched[rg.offset..rg.offset + rg.len].fill(true);
+                }
+                for t in 0..4 {
+                    assert!(touched[t * 16], "thread {t}'s scanned-page write was lost");
+                    assert!(
+                        touched[page + t * 16],
+                        "thread {t}'s trapped-page write was lost"
+                    );
+                }
+            },
+        );
     }
 
     #[test]
     fn a_foreign_write_is_rebaselined_without_being_reported_or_touched() {
-        let mut m = Aliased::new(2);
-        let mut region = m.arm(4);
-        m.write(0, 1);
-        assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 has a baseline
-        m.foreign_write(5, 42);
-        region.rebaseline(5, 1).unwrap();
-        assert_eq!(m.read(5), 42, "rebaseline must not write the region");
-        assert_eq!(region.flush(), vec![]);
-        m.write(5, 43); // a real local write after it is still seen
-        assert_eq!(region.flush(), vec![r(5, 1)]);
+        must_finish(
+            "a_foreign_write_is_rebaselined_without_being_reported_or_touched",
+            || {
+                let mut m = Aliased::new(2);
+                let mut region = m.arm(4);
+                m.write(0, 1);
+                assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 has a baseline
+                m.foreign_write(5, 42);
+                region.rebaseline(5, 1).unwrap();
+                assert_eq!(m.read(5), 42, "rebaseline must not write the region");
+                assert_eq!(region.flush(), vec![]);
+                m.write(5, 43); // a real local write after it is still seen
+                assert_eq!(region.flush(), vec![r(5, 1)]);
+            },
+        );
     }
 
     #[test]
     fn rebaselining_a_page_with_no_baseline_yet_is_harmless() {
-        let mut m = Aliased::new(2);
-        let page = os_page();
-        let mut region = m.arm(4);
-        m.foreign_write(page + 3, 9);
-        region.rebaseline(page, page).unwrap();
-        assert_eq!(m.read(page + 3), 9);
-        assert_eq!(region.flush(), vec![]);
-        m.write(page + 4, 1);
-        assert_eq!(region.flush(), vec![r(page + 4, 1)]);
+        must_finish(
+            "rebaselining_a_page_with_no_baseline_yet_is_harmless",
+            || {
+                let mut m = Aliased::new(2);
+                let page = os_page();
+                let mut region = m.arm(4);
+                m.foreign_write(page + 3, 9);
+                region.rebaseline(page, page).unwrap();
+                assert_eq!(m.read(page + 3), 9);
+                assert_eq!(region.flush(), vec![]);
+                m.write(page + 4, 1);
+                assert_eq!(region.flush(), vec![r(page + 4, 1)]);
+            },
+        );
     }
 
     #[test]
     fn rebaselining_a_dirty_page_absorbs_only_the_range_asked_for() {
-        let mut m = Aliased::new(1);
-        let mut region = m.arm(2);
-        m.write(0, 1);
-        m.write(100, 1); // page is Dirty
-        m.foreign_write(50, 7);
-        region.rebaseline(50, 1).unwrap();
-        assert_eq!(region.flush(), vec![r(0, 1), r(100, 1)]);
-        assert_eq!(m.read(50), 7);
+        must_finish(
+            "rebaselining_a_dirty_page_absorbs_only_the_range_asked_for",
+            || {
+                let mut m = Aliased::new(1);
+                let mut region = m.arm(2);
+                m.write(0, 1);
+                m.write(100, 1); // page is Dirty
+                m.foreign_write(50, 7);
+                region.rebaseline(50, 1).unwrap();
+                assert_eq!(region.flush(), vec![r(0, 1), r(100, 1)]);
+                assert_eq!(m.read(50), 7);
+            },
+        );
     }
 
     #[test]
     fn rebaseline_works_on_a_scanned_page_and_across_pages() {
-        let mut m = Aliased::new(3);
-        let page = os_page();
-        let mut region = m.arm(6);
-        region.set_mode(0..page, Mode::Scanned).unwrap();
-        m.foreign_write(page - 1, 3);
-        m.foreign_write(page, 4);
-        m.foreign_write(page * 2 - 1, 5);
-        region.rebaseline(page - 1, page + 1).unwrap();
-        assert_eq!(region.flush(), vec![]);
-        assert_eq!(
-            (m.read(page - 1), m.read(page), m.read(page * 2 - 1)),
-            (3, 4, 5)
+        must_finish(
+            "rebaseline_works_on_a_scanned_page_and_across_pages",
+            || {
+                let mut m = Aliased::new(3);
+                let page = os_page();
+                let mut region = m.arm(6);
+                region.set_mode(0..page, Mode::Scanned).unwrap();
+                m.foreign_write(page - 1, 3);
+                m.foreign_write(page, 4);
+                m.foreign_write(page * 2 - 1, 5);
+                region.rebaseline(page - 1, page + 1).unwrap();
+                assert_eq!(region.flush(), vec![]);
+                assert_eq!(
+                    (m.read(page - 1), m.read(page), m.read(page * 2 - 1)),
+                    (3, 4, 5)
+                );
+            },
         );
     }
 
     #[test]
     fn rebaseline_refuses_a_range_outside_the_region_and_ignores_untracked_pages() {
-        let mut m = Aliased::new(3);
-        let page = os_page();
-        let mut region = m.arm(2); // one tracked page
-        let len = m.view.len();
-        assert!(matches!(
-            region.rebaseline(len - 1, 2),
-            Err(Error::OutOfRegion { .. })
-        ));
-        assert!(region.rebaseline(usize::MAX, 2).is_err());
-        region.rebaseline(page - 2, page * 2).unwrap(); // reaches untracked pages: fine
-        region.rebaseline(0, 0).unwrap();
+        must_finish(
+            "rebaseline_refuses_a_range_outside_the_region_and_ignores_untracked_pages",
+            || {
+                let mut m = Aliased::new(3);
+                let page = os_page();
+                let mut region = m.arm(2); // one tracked page
+                let len = m.view.len();
+                assert!(matches!(
+                    region.rebaseline(len - 1, 2),
+                    Err(Error::OutOfRegion { .. })
+                ));
+                assert!(region.rebaseline(usize::MAX, 2).is_err());
+                region.rebaseline(page - 2, page * 2).unwrap(); // reaches untracked pages: fine
+                region.rebaseline(0, 0).unwrap();
+            },
+        );
     }
 
     #[test]
     fn rebaseline_never_overwrites_a_concurrent_foreign_write() {
-        let mut m = Aliased::new(2);
-        let page = os_page();
-        let mut region = m.arm(4);
-        m.write(0, 1);
-        assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 has a baseline, page 1 is clean
-        let m = std::sync::Arc::new(m);
-        let writer = {
-            let m = m.clone();
-            std::thread::spawn(move || {
-                for v in 1..=200u8 {
-                    m.foreign_write(8, v);
-                    m.foreign_write(page + 8, v);
+        must_finish(
+            "rebaseline_never_overwrites_a_concurrent_foreign_write",
+            || {
+                let mut m = Aliased::new(2);
+                let page = os_page();
+                let mut region = m.arm(4);
+                m.write(0, 1);
+                assert_eq!(region.flush(), vec![r(0, 1)]); // page 0 has a baseline, page 1 is clean
+                let m = std::sync::Arc::new(m);
+                let writer = {
+                    let m = m.clone();
+                    std::thread::spawn(move || {
+                        for v in 1..=200u8 {
+                            m.foreign_write(8, v);
+                            m.foreign_write(page + 8, v);
+                        }
+                    })
+                };
+                while !writer.is_finished() {
+                    region.rebaseline(0, page * 2).unwrap();
                 }
-            })
-        };
-        while !writer.is_finished() {
-            region.rebaseline(0, page * 2).unwrap();
-        }
-        writer.join().unwrap();
-        // The region unprotects its pages when dropped, so it must go before the mapping does (`m` is
-        // declared later, so it would drop first): another test's mapping may reuse the address.
-        drop(region);
-        assert_eq!(m.read(8), 200, "a foreign write was lost");
-        assert_eq!(m.read(page + 8), 200, "a foreign write was lost");
+                writer.join().unwrap();
+                // The region unprotects its pages when dropped, so it must go before the mapping does (`m` is
+                // declared later, so it would drop first): another test's mapping may reuse the address.
+                drop(region);
+                assert_eq!(m.read(8), 200, "a foreign write was lost");
+                assert_eq!(m.read(page + 8), 200, "a foreign write was lost");
+            },
+        );
     }
 
     #[test]
@@ -1417,131 +1734,175 @@ mod tests {
 
     #[test]
     fn set_mode_switches_the_pages_asked_for_and_only_those() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(8);
-        region.set_mode(page..page * 3, Mode::Scanned).unwrap();
-        assert_eq!(region.scanned, [false, true, true, false]);
-        assert_eq!(
-            states(&region),
-            [State::Clean, State::Dirty, State::Dirty, State::Clean]
-        );
-        region.set_mode(page * 2..page * 3, Mode::Trapped).unwrap();
-        assert_eq!(region.scanned, [false, true, false, false]);
-        assert_eq!(
-            states(&region),
-            [State::Clean, State::Dirty, State::Clean, State::Clean]
+        must_finish(
+            "set_mode_switches_the_pages_asked_for_and_only_those",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let mut region = m.arm(8);
+                region.set_mode(page..page * 3, Mode::Scanned).unwrap();
+                assert_eq!(region.scanned, [false, true, true, false]);
+                assert_eq!(
+                    states(&region),
+                    [State::Clean, State::Dirty, State::Dirty, State::Clean]
+                );
+                region.set_mode(page * 2..page * 3, Mode::Trapped).unwrap();
+                assert_eq!(region.scanned, [false, true, false, false]);
+                assert_eq!(
+                    states(&region),
+                    [State::Clean, State::Dirty, State::Clean, State::Clean]
+                );
+            },
         );
     }
 
     #[test]
     fn a_switch_back_to_trapped_reports_each_page_at_its_own_offset() {
-        let m = Map::new(2);
-        let page = m.page();
-        let mut region = m.arm(4);
-        m.write(1, 1);
-        m.write(page + 1, 1);
-        assert_eq!(region.flush(), vec![r(1, 1), r(page + 1, 1)]); // both pages now use their second buffer
-        region.set_mode(0..page * 2, Mode::Scanned).unwrap();
-        m.write(2, 2);
-        m.write(page + 2, 2);
-        region.set_mode(0..page * 2, Mode::Trapped).unwrap();
-        assert_eq!(region.flush(), vec![r(2, 1), r(page + 2, 1)]);
-        m.write(3, 3);
-        m.write(page + 3, 3);
-        assert_eq!(region.flush(), vec![r(3, 1), r(page + 3, 1)]);
+        must_finish(
+            "a_switch_back_to_trapped_reports_each_page_at_its_own_offset",
+            || {
+                let m = Map::new(2);
+                let page = m.page();
+                let mut region = m.arm(4);
+                m.write(1, 1);
+                m.write(page + 1, 1);
+                assert_eq!(region.flush(), vec![r(1, 1), r(page + 1, 1)]); // both pages now use their second buffer
+                region.set_mode(0..page * 2, Mode::Scanned).unwrap();
+                m.write(2, 2);
+                m.write(page + 2, 2);
+                region.set_mode(0..page * 2, Mode::Trapped).unwrap();
+                assert_eq!(region.flush(), vec![r(2, 1), r(page + 2, 1)]);
+                m.write(3, 3);
+                m.write(page + 3, 3);
+                assert_eq!(region.flush(), vec![r(3, 1), r(page + 3, 1)]);
+            },
+        );
     }
 
     #[test]
     fn the_last_byte_of_the_region_can_be_applied_remotely() {
-        let mut m = Aliased::new(1);
-        let len = m.view.len();
-        let mut region = m.arm(2);
-        region.apply_remote(len - 1, &[5]).unwrap();
-        assert_eq!(m.read(len - 1), 5);
+        must_finish(
+            "the_last_byte_of_the_region_can_be_applied_remotely",
+            || {
+                let mut m = Aliased::new(1);
+                let len = m.view.len();
+                let mut region = m.arm(2);
+                region.apply_remote(len - 1, &[5]).unwrap();
+                assert_eq!(m.read(len - 1), 5);
+            },
+        );
     }
 
     #[test]
     fn a_remote_write_across_two_pages_with_baselines_is_not_reported() {
-        let mut m = Aliased::new(2);
-        let page = os_page();
-        let mut region = m.arm(4);
-        m.write(0, 1);
-        m.write(page + 10, 1); // both pages are Dirty, so the flush compares both
-        region.apply_remote(page - 2, &[1, 2, 3, 4]).unwrap();
-        assert_eq!(region.flush(), vec![r(0, 1), r(page + 10, 1)]);
-        assert_eq!(m.read(page + 1), 4);
+        must_finish(
+            "a_remote_write_across_two_pages_with_baselines_is_not_reported",
+            || {
+                let mut m = Aliased::new(2);
+                let page = os_page();
+                let mut region = m.arm(4);
+                m.write(0, 1);
+                m.write(page + 10, 1); // both pages are Dirty, so the flush compares both
+                region.apply_remote(page - 2, &[1, 2, 3, 4]).unwrap();
+                assert_eq!(region.flush(), vec![r(0, 1), r(page + 10, 1)]);
+                assert_eq!(m.read(page + 1), 4);
+            },
+        );
     }
 
     #[test]
     fn rebaseline_absorbs_exactly_the_bytes_asked_for_on_a_dirty_page() {
-        let mut m = Aliased::new(1);
-        let mut region = m.arm(2);
-        m.write(0, 1); // Dirty
-        for at in [2, 3, 4, 6] {
-            m.foreign_write(at, 9);
-        }
-        region.rebaseline(2, 3).unwrap();
-        assert_eq!(region.flush(), vec![r(0, 1), r(6, 1)]);
+        must_finish(
+            "rebaseline_absorbs_exactly_the_bytes_asked_for_on_a_dirty_page",
+            || {
+                let mut m = Aliased::new(1);
+                let mut region = m.arm(2);
+                m.write(0, 1); // Dirty
+                for at in [2, 3, 4, 6] {
+                    m.foreign_write(at, 9);
+                }
+                region.rebaseline(2, 3).unwrap();
+                assert_eq!(region.flush(), vec![r(0, 1), r(6, 1)]);
+            },
+        );
     }
 
     #[test]
     fn rebaseline_absorbs_exactly_the_bytes_asked_for_on_a_clean_page() {
-        let mut m = Aliased::new(1);
-        let mut region = m.arm(2);
-        m.write(0, 1);
-        assert_eq!(region.flush(), vec![r(0, 1)]); // Clean, with a baseline
-        for at in [2, 3, 4, 6] {
-            m.foreign_write(at, 9);
-        }
-        region.rebaseline(2, 3).unwrap();
-        m.write(0, 2); // dirties the page so the next flush looks at it
-        assert_eq!(region.flush(), vec![r(0, 1), r(6, 1)]);
+        must_finish(
+            "rebaseline_absorbs_exactly_the_bytes_asked_for_on_a_clean_page",
+            || {
+                let mut m = Aliased::new(1);
+                let mut region = m.arm(2);
+                m.write(0, 1);
+                assert_eq!(region.flush(), vec![r(0, 1)]); // Clean, with a baseline
+                for at in [2, 3, 4, 6] {
+                    m.foreign_write(at, 9);
+                }
+                region.rebaseline(2, 3).unwrap();
+                m.write(0, 2); // dirties the page so the next flush looks at it
+                assert_eq!(region.flush(), vec![r(0, 1), r(6, 1)]);
+            },
+        );
     }
 
     #[test]
     fn pages_that_are_not_next_to_each_other_are_all_re_armed_by_a_flush() {
-        let m = Map::new(4);
-        let page = m.page();
-        let mut region = m.arm(8);
-        m.write(1, 1);
-        m.write(page * 2 + 1, 1);
-        assert_eq!(region.flush(), vec![r(1, 1), r(page * 2 + 1, 1)]);
-        m.write(2, 1);
-        m.write(page * 2 + 2, 1); // trapped again only if page 2 was re-protected
-        assert_eq!(region.flush(), vec![r(2, 1), r(page * 2 + 2, 1)]);
+        must_finish(
+            "pages_that_are_not_next_to_each_other_are_all_re_armed_by_a_flush",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let mut region = m.arm(8);
+                m.write(1, 1);
+                m.write(page * 2 + 1, 1);
+                assert_eq!(region.flush(), vec![r(1, 1), r(page * 2 + 1, 1)]);
+                m.write(2, 1);
+                m.write(page * 2 + 2, 1); // trapped again only if page 2 was re-protected
+                assert_eq!(region.flush(), vec![r(2, 1), r(page * 2 + 2, 1)]);
+            },
+        );
     }
 
     #[test]
     fn dropping_a_region_makes_every_tracked_page_writable() {
-        let m = Map::new(4);
-        let page = m.page();
-        let region = m.arm(8);
-        drop(region);
-        for p in 0..4 {
-            m.write(p * page, 1); // would be fatal on a page left read-only
-        }
-        assert_eq!(m.read(page * 3), 1);
+        must_finish(
+            "dropping_a_region_makes_every_tracked_page_writable",
+            || {
+                let m = Map::new(4);
+                let page = m.page();
+                let region = m.arm(8);
+                drop(region);
+                for p in 0..4 {
+                    m.write(p * page, 1); // would be fatal on a page left read-only
+                }
+                assert_eq!(m.read(page * 3), 1);
+            },
+        );
     }
 
     #[test]
     fn disarm_makes_every_tracked_page_writable() {
-        let m = Map::new(4);
-        let page = m.page();
-        let region = m.arm(8);
-        region.disarm().unwrap();
-        for p in 0..4 {
-            m.write(p * page, 1);
-        }
-        assert_eq!(m.read(page * 3), 1);
+        must_finish("disarm_makes_every_tracked_page_writable", || {
+            let m = Map::new(4);
+            let page = m.page();
+            let region = m.arm(8);
+            region.disarm().unwrap();
+            for p in 0..4 {
+                m.write(p * page, 1);
+            }
+            assert_eq!(m.read(page * 3), 1);
+        });
     }
 
     #[test]
     fn disarming_a_region_that_tracks_no_pages_succeeds() {
-        let m = Map::new(2);
-        let region = m.arm(1); // one buffer is not enough for a page: nothing tracked
-        assert_eq!(region.armed_pages(), 0);
-        region.disarm().unwrap();
+        must_finish("disarming_a_region_that_tracks_no_pages_succeeds", || {
+            let m = Map::new(2);
+            let region = m.arm(1); // one buffer is not enough for a page: nothing tracked
+            assert_eq!(region.armed_pages(), 0);
+            region.disarm().unwrap();
+        });
     }
 
     #[test]
@@ -1555,12 +1916,17 @@ mod tests {
 
     #[test]
     fn disarm_unprotects_exactly_the_tracked_bytes_of_a_region_that_ends_at_the_mapping() {
-        // The tracked span ends where the mapping ends: a span even one byte too long runs off the end.
-        let m = Map::new(1);
-        let region = m.arm(2);
-        assert_eq!(region.armed_pages(), 1);
-        region.disarm().unwrap();
-        m.write(0, 1);
-        assert_eq!(m.read(0), 1);
+        must_finish(
+            "disarm_unprotects_exactly_the_tracked_bytes_of_a_region_that_ends_at_the_mapping",
+            || {
+                // The tracked span ends where the mapping ends: a span even one byte too long runs off the end.
+                let m = Map::new(1);
+                let region = m.arm(2);
+                assert_eq!(region.armed_pages(), 1);
+                region.disarm().unwrap();
+                m.write(0, 1);
+                assert_eq!(m.read(0), 1);
+            },
+        );
     }
 }

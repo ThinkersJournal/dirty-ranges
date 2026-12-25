@@ -72,9 +72,10 @@ Design facts the harness proved (each becomes a requirement and a test):
 - The flush stall window allocates nothing and takes no locks.
 - `errno` / `GetLastError` must be saved and restored by the handler (the control without restore fails).
 - Use the runtime page size (macOS arm64 is 16 KiB).
-- A thread that has SIGSEGV/SIGBUS blocked must not write to a trapped region (such a fault is fatal). `Region::arm`
-  does not refuse: it cannot see which threads will write. `fault_signals_blocked()` (Unix) lets a caller check the
-  writing thread; the README "Known limits" has the macOS behaviour.
+- A thread that has SIGSEGV/SIGBUS blocked must not write to a trapped region (such a fault is fatal, or on macOS a
+  hang). `Region::arm` returns `Error::FaultSignalsBlocked` when the arming thread blocks either signal (Unix). It
+  cannot see which other threads will write: `fault_signals_blocked()` (Unix) lets a caller check the writing
+  thread; the README "Known limits" has the macOS behaviour.
 
 ## Concurrency (accepted for spike)
 Per-page atomic state: 0 clean, 1 copying, 2 dirty, 3 flushing.

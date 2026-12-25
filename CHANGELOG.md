@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 - 2026-12-25 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
+
+- Test and CI. `mutants.yml` takes a `timeout` input, prints jobs, timeout and target dir, keeps its gate at 13 missed with `Region::diag_dump` left out of that step, and gains a step that mutates `diag_dump` with `--cfg dirty_ranges_conformance` and fails unless every mutant is caught; a new test pins what `diag_dump` reports. ROADMAP row 7 records the 2026-12-23 mutation runs.
+- **Breaking.** `Region::arm` returns the new `Error::FaultSignalsBlocked` when the arming thread blocks `SIGSEGV` or `SIGBUS` (Unix). A store from such a thread is never handled, and on macOS it is retried forever; the macOS hunt's hung `macos-15-intel` rounds (ROADMAP rows 27, 28) started their test thread with both signals blocked. `Error` is now `#[non_exhaustive]`, so a caller that matches it exhaustively must add a wildcard arm; later variants will not break callers. Only the arming thread is checked: threads that write later cannot be seen from `arm`, and `fault_signals_blocked()` is for them. README and DESIGN state the contract. The test that pinned the old behaviour is replaced (ROADMAP row 29). The version is allocated by the gate.
+
+- Docs only. README states the `Region::arm` signature and that `ptr` and `len` must be page-aligned (not a plain `Vec`), defines `pool_pages` and the baseline, adds the macOS x86_64 blocked-signal exception to its table row, drops the unverifiable ThreadSanitizer sentence (it kept only "not run"), and narrows the NetBSD `mprotect` and 32-bit map-count sentences to what their tests assert. Not breaking.
+
+- Test only. The test harness's `Mapped::arm` still fails the test when `Region::arm` refuses, and the panic now names which of SIGSEGV and SIGBUS the arming thread blocks (test `a_refused_harness_arm_panics_naming_the_blocked_signals`, red before the change). Not breaking.
+
+- Test only. `Mapped::new` and `Mapped::arm` print a `MASK AT <step> row 28` line (steps: new entry, after open, after set_len, after map, arm entry) when the test thread blocks SIGSEGV or SIGBUS, to read at which step an intel test thread's mask becomes blocked. It never unblocks. Not breaking.
+
 ## 0.1.65
 
 - Docs only. ROADMAP row 28 records hunt run 51235006992 at 3adafb7: in both hung `macos-15-intel` rounds SIGSEGV and SIGBUS were already blocked at the first line of the child's test code (the libtest-spawned test thread), not set by this crate's test code; passing rounds show them unblocked at every point. What blocks them, and why only on some thread starts, is not known. Not breaking.
