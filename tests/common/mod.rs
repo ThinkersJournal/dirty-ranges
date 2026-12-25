@@ -45,6 +45,16 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Mapped {
     pub fn new(pages: usize) -> Mapped {
+        // Diagnostic for ROADMAP rows 28/29: a test thread that already blocks a fault signal here (before any arm)
+        // was started that way; printed only when nonzero, never changed.
+        let entry_mask = blocked_fault_signal_bits();
+        if entry_mask != 0 {
+            eprintln!(
+                "dirty-ranges: MASK AT NEW row 28: thread {:?}: {}",
+                std::thread::current().name(),
+                mask_text(entry_mask)
+            );
+        }
         let page = page_size();
         let len = pages * page;
         let path = std::env::temp_dir().join(format!(

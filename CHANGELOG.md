@@ -9,6 +9,8 @@
 
 - Test only. The test harness's `Mapped::arm` still fails the test when `Region::arm` refuses, and the panic now names which of SIGSEGV and SIGBUS the arming thread blocks (test `a_refused_harness_arm_panics_naming_the_blocked_signals`, red before the change). Not breaking.
 
+- Test only. `Mapped::new` prints a `MASK AT NEW row 28` line when the test thread already blocks SIGSEGV or SIGBUS before any arm, to read where an intel test thread gets its mask (inherited at start or set later). It never unblocks. Not breaking.
+
 ## 0.1.65
 
 - Docs only. ROADMAP row 28 records hunt run 51235006992 at 3adafb7: in both hung `macos-15-intel` rounds SIGSEGV and SIGBUS were already blocked at the first line of the child's test code (the libtest-spawned test thread), not set by this crate's test code; passing rounds show them unblocked at every point. What blocks them, and why only on some thread starts, is not known. Not breaking.
