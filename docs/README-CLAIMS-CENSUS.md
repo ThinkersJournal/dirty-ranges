@@ -1,0 +1,34 @@
+# README claims census (draft, README at origin/main dc332f9, read 2026-12-26; census only, nothing built)
+Backing = a test name, a CI job, or a named reason. "GAP" = no test or named reason found by me.
+
+| # | README claim (line) | Backing | Status |
+|---|---|---|---|
+| 1 | Trapping works on Unix and Windows (6) | platform table rows, CI jobs test + conformance controls | per-row; see 20-24 |
+| 2 | Scanner is safe code, no OS dependency (6) | crate `#![deny(unsafe_code)]` (lib.rs:6), scan.rs has no cfg/unsafe; safe-code half = compiler lint; "no OS dependency" half: no test, only the absence of cfg in scan.rs | half named reason, half GAP |
+| 3 | arm: first write faults, handler copies baseline, unprotects page (11) | one_written_byte_is_reported_once, a_write_after_a_flush_is_trapped_again; "copies a baseline" only via rebaseline/remote-write tests | partly indirect |
+| 4 | alias = optional second writable mapping of same bytes (12) | a_remote_write_lands_in_the_region_and_is_not_reported, a_remote_write_needs_an_alias | tested |
+| 5 | flush: sorted, coalesced, byte-exact (14) | writes_in_different_pages_give_separate_ranges, a_run_crossing_a_page_boundary_is_one_range, flush_into_appends_and_matches_flush (sorted order of existing contents) | tested |
+| 6 | a store of the value already there reports nothing (15) | storing_the_value_already_there_reports_nothing, a_scanned_page_ignores_a_store_of_the_value_already_there | tested |
+| 7 | set_mode per page-aligned range, Trapped/Scanned (16) | set_mode_switches_the_pages_asked_for_and_only_those, set_mode_refuses_a_range_that_is_not_whole_pages, scanned_and_trapped_pages_side_by_side_coalesce_across_the_boundaries | tested |
+| 8 | apply_remote not reported (18) | a_remote_write_* (several tests) incl. a_remote_write_to_a_dirty_page_leaves_the_local_write_reported | tested |
+| 9 | rebaseline takes bytes as baseline, writes nothing (19) | a_foreign_write_is_rebaselined_without_being_reported_or_touched, rebaseline_never_overwrites_a_concurrent_foreign_write (mutation-checked, ROADMAP row 7) | tested |
+| 10 | disarm, armed_pages, page_size (21) | disarm_makes_the_pages_writable, the_page_size_is_the_runtime_one; armed_pages: asserted inside several tests, no test named for it | armed_pages GAP (indirect only) |
+| 11 | fault_signals_blocked() (Unix) (21) | the_query_reports_whether_this_thread_blocks_the_fault_signals | tested |
+| 12 | Platform: TESTED only when this crate passes conformance in our CI (25) | definition; each row cites a run | rows below |
+| 13 | Linux x86_64/aarch64 glibc/musl, Windows x86_64/arm64 TESTED (32-37) | cited runs 39287647738@cf67413, 39381650147, 40127427374 | refs old (Oct 2026); not re-read at current main by me |
+| 14 | macOS arm64 and x86_64 TESTED except blocked-signal write (38-39) | run 39287647738@cf67413 | old ref; hunts since show the macos-15-intel job refusing at arm on the row-29 branch (not on main). Current main's macOS intel job state NOT read by me: GAP until read |
+| 15 | FreeBSD/OpenBSD/NetBSD TESTED (40-42) | bsd.yml runs cited | old refs, not re-read |
+| 16 | 64 KiB pages under emulation, functional only (43) | qemu-64k.yml run cited | old ref |
+| 17 | i686 TESTED (44) | cited runs | old refs |
+| 18 | Other 32-bit UNVERIFIED (45) | none (a negative) | fine, states absence |
+| 19 | max_map_count TESTED Linux 64-bit (47) | conformance_map_count tests: a_few_dirty_pages_fit_under_the_map_limit, exhausting_the_map_count_aborts_loudly, flushing_merges_the_mappings_back | tested |
+| 20 | tmpfs TESTED; WSL2 /mnt/c not tested (49) | conformance_tmpfs; the efault branch measured WSL2 /mnt/c once (unmerged) | tested / named |
+| 21 | ASan TESTED, TSan reports page copy as race (51) | sanitizers.yml | CI job named; census must read the job's last run |
+| 22 | Miri on safe modules (52) | CI job; "unsafe paths listed UNVERIFIED-by-Miri in DESIGN.md" | check DESIGN.md list exists |
+| 23 | macOS CI note: one failure, not yet investigated (55-57) | historic note on run 39287647738 | stale: reads as current; GAP (should point at row 27/28) |
+| 24 | Blocked thread write is fatal and loud on Linux (61) | a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal (Linux) | tested Linux; macOS stated NOT TESTED, hang measured 5/5 per arch (run 40137219741) |
+| 25 | "Likely mechanism (not proven)" livelock (62) | hunt run 39358930277 sample stacks | labelled hypothesis; fine |
+| 26 | Never read()/recv() into trapped region: EFAULT/partial (63) | no test on main; the pipe-read test is on unmerged branch test/readme-efault (Linux green in WSL) | GAP on main, branch exists |
+| 27 | At most 64 regions, 65th returns RegistryFull, freed slot reusable (64-66) | the_sixty_fifth_region_is_refused_and_a_freed_slot_is_reusable; mutation checked | tested |
+
+Gaps to ticket (known-bad each): #2 no-OS half, #10 armed_pages, #14 current-main macOS read, #23 stale note, #26 merge efault test, rows 13/15-17/21 re-read at current main.
