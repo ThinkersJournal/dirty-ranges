@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Docs only. `docs/README-CLAIMS-CENSUS.md` lists each README claim with its test, CI job or named reason, and the gaps found (draft; no code changed). Not breaking.
+- Docs only. `docs/README-CLAIMS-CENSUS.md` lists each README claim with its test, CI job or named reason, and the gaps found (draft; no code changed). New unit test `armed_pages_is_the_smaller_of_the_pages_and_half_the_pool` names the `armed_pages` claim (it was only asserted inside other tests). Not breaking.
 
 ## 0.1.65
 
