@@ -105,4 +105,6 @@ Triage of the 34 real-open (reader numbering):
 | Answerable in one sentence from source | 7 (offsets), 16 (odd pool rounds down), 19 (Error variants, std Error), 20 (Scanner copies), 21 (`base`), 35 (MSRV, dependencies), 40 (`fault_signals_blocked`), 3 (ROADMAP link) | fixed in README, file:line cited |
 | Needs a run or a measurement | 29 (which skips ran where), 38 (`macos-26-arm64` vs `macos-latest`), 41 (JVM/Go chaining), 44 (map-count defaults), 45 (262144 vs 1,048,576 by image date), 52 (concurrency guarantee in prose), 53 (async-signal-safety) | not fixed; each stays a README gap until a run or a DESIGN read answers it |
 | Out of scope for a measurements README | 1, 2, 6, 8, 9, 13, 17, 22, 50 | a quick start, signatures and rationale belong in docs.rs/DESIGN; README says what was measured |
-| Evidence wording, not yet answered | 11, 12, 28, 30, 33, 37, 43, 47, 48, 32 (partly fixed above) | left open; edits stay untrialled |
+| Evidence wording | 11, 12, 28, 30, 33, 37, 43, 48 | reworded in README (token list and its limit; line numbers pinned to `dc332f9`; TESTED exceptions; per-row results not in the jobs read; 64 KiB hardware UNVERIFIED; macOS cell says kill versus hang; `page_state` named; rows 14 and 28 open); untrialled |
+| Wording fixed by the two error fixes | 32, 47 | executables 5 vs 7 and the wrong run pointer, above |
+| Run-needing items | 29, 38, 41, 44, 45, 52, 53 | ROADMAP rows 31 to 37 with the command |
