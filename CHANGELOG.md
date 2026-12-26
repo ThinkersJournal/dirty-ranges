@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Docs only. `docs/README-CLAIMS-CENSUS.md` lists each README claim with its test, CI job or named reason, and the gaps found (draft; no code changed). New unit test `armed_pages_is_the_smaller_of_the_pages_and_half_the_pool` names the `armed_pages` claim (it was only asserted inside other tests). New test `tests/scanner_has_no_os_dependency.rs` pins the README claim that `Scanner` has no OS dependency: a textual check of `scan.rs`, `diff.rs` and `range.rs` for OS APIs, OS-gated items and `unsafe`, with a positive control. README: the stale "macOS CI note ... Not yet investigated" now says the hang recurred, points at ROADMAP rows 14 and 28 and issue #55, and says the cause is UNKNOWN. Not breaking.
+- Docs only. `docs/README-CLAIMS-CENSUS.md` lists each README claim with its test, CI job or named reason, and the gaps found (draft; no code changed). New unit test `armed_pages_is_the_smaller_of_the_pages_and_half_the_pool` names the `armed_pages` claim (it was only asserted inside other tests). New test `tests/scanner_has_no_os_dependency.rs` pins the README claim that `Scanner` has no OS dependency: a textual check of `scan.rs`, `diff.rs` and `range.rs` for OS APIs, OS-gated items and `unsafe`, with a positive control. README: the stale "macOS CI note ... Not yet investigated" now says the hang recurred, points at ROADMAP rows 14 and 28 and issue #55, and says the cause is UNKNOWN. README: the ThreadSanitizer sentence now says TSan is not run in CI and the race claim is UNVERIFIED (no job or run behind it), instead of stating it as a result. Not breaking.
 
 ## 0.1.65
 
