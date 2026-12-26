@@ -16,9 +16,9 @@ Backing = a test name, a CI job, or a named reason. "GAP" = no test or named rea
 | 11 | fault_signals_blocked() (Unix) (21) | the_query_reports_whether_this_thread_blocks_the_fault_signals | tested |
 | 12 | Platform: TESTED only when this crate passes conformance in our CI (25) | definition; each row cites a run | rows below |
 | 13 | Linux x86_64/aarch64 glibc/musl, Windows x86_64/arm64 TESTED (32-37) | cited runs 39287647738@cf67413, 39381650147, 40127427374 | refs old (Oct 2026); not re-read at current main by me |
-| 14 | macOS arm64 and x86_64 TESTED except blocked-signal write (38-39) | run 39287647738@cf67413 | old ref; hunts since show the macos-15-intel job refusing at arm on the row-29 branch (not on main). Current main's macOS intel job state NOT read by me: GAP until read |
+| 14 | macOS arm64 and x86_64 TESTED except blocked-signal write (38-39) | run 39287647738@cf67413 | old ref; hunts since show the macos-15-intel job refusing at arm on the row-29 branch (not on main). Current main's macOS intel job state NOT read by me: GAP until read | UPDATE 2026-12-26: `test (macos-15-intel)` and `test (macos-latest)` green at dc332f9 (run 51471498301); `conformance controls (macos-latest)` completed green on rerun attempt 2 (job 160460850235, 05:09:21Z-05:11:47Z). The macOS rows now have a completed result at main for every job of that run. Still not covered: row 27 (blocked-signal write NOT TESTED) and row 28 (intel arming refusals on the row-29 branch, cause UNKNOWN).
 | 15 | FreeBSD/OpenBSD/NetBSD TESTED (40-42) | bsd.yml runs cited | old refs, not re-read |
-| 16 | 64 KiB pages under emulation, functional only (43) | qemu-64k.yml run cited | old ref |
+| 16 | 64 KiB pages under emulation, functional only (43) | qemu-64k.yml run cited | old ref | UPDATE 2026-12-26: re-run at main dc332f9 by dispatch, run 51899938286, job 160460836739 success (04:59:19Z-05:01:19Z): kernel `Linux 7.0.0-56-generic-64k aarch64`, `getconf PAGESIZE = 65536`, `QEMU64K-RESULT failed=0` (the job asserts those lines). I did not count the test executables run.
 | 17 | i686 TESTED (44) | cited runs | old refs |
 | 18 | Other 32-bit UNVERIFIED (45) | none (a negative) | fine, states absence |
 | 19 | max_map_count TESTED Linux 64-bit (47) | conformance_map_count tests: a_few_dirty_pages_fit_under_the_map_limit, exhausting_the_map_count_aborts_loudly, flushing_merges_the_mappings_back | tested |
@@ -39,3 +39,8 @@ Gaps to ticket (known-bad each): #2 no-OS half, #10 armed_pages, #14 current-mai
 - `bsd.yml` run 51471497664 on dc332f9: 3 jobs = 3 success (openbsd 7.9, freebsd 15.1, netbsd 11.0 VMs); run conclusion success. `sanitizers.yml` run 51772060838 (schedule, 2026-12-25) on dc332f9: 1 job (`AddressSanitizer (Linux x86-64)`) = 1 success; run conclusion success. No ThreadSanitizer job is in that run.
 - `qemu-64k.yml` runs only on PRs touching its own files and by dispatch; its latest run on record is 40166074438 (2026-10-25, PR branch ci/qemu-64k-pages, success). The 64 KiB row has therefore NOT been re-run at current main: stays an old ref.
 - The macOS rows' cited run (39287647738 at cf67413) is superseded for `test`; the macos-latest `conformance controls` job has no completed result at dc332f9 (cancelled).
+
+## Reruns at main dc332f9, read 2026-12-26T06:54Z
+
+- `qemu-64k.yml`, dispatched 04:59Z, run 51899938286: 1 job, 1 success, run conclusion success. Question: does the 64 KiB row still pass at main? Yes at this ref, functional only, emulated aarch64 (not hardware), as the README row already says.
+- `ci.yml` run 51471498301 rerun of the cancelled job (attempt 2): 23 jobs, 23 success, run conclusion success. Attempt 1 stays as recorded above (22 success, 1 cancelled, conclusion failure). Question: does `conformance controls (macos-latest)` complete green at dc332f9? Yes, once (job 160460850235); one pass is one sample.
