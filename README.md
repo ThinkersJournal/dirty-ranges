@@ -28,7 +28,7 @@ is safe code with no OS dependency. The design is in [`docs/DESIGN.md`](docs/DES
 - `flush()` returns `Vec<Range>` (`Range { offset, len }`); `flush_into(&mut Vec<Range>)` appends instead. `Error` has five variants: `Misaligned`, `RegistryFull`, `NoAlias`, `OutOfRegion`, `Os`.
 - `Region` is `Send` and `Sync`; `flush` takes `&mut self`, so there is one flusher at a time while other threads write (test `stores_racing_the_flush_window_are_never_lost`).
 - Windows uses a vectored exception handler (`src/sys/windows.rs`), not signals; `fault_signals_blocked()` exists only on Unix, and no Windows analogue of a blocked fault signal was tested.
-- Overhead: no numbers are published here. A benchmark exists (`benches/perf.rs`, `cargo bench`); no CI workflow runs it, so no result is cited.
+- Overhead: `docs/DESIGN.md` "Performance targets" lists targets and earlier spike figures, not results of this crate. `benches/perf.rs` measures them (`cargo bench --bench perf`); no CI workflow runs it, so no result of ours is cited.
 - crates.io: `dirty-ranges` 0.1.41 is the newest published version (crates.io API read 2026-12-26; control: the same call returned `serde` 1.0.230). This repository is ahead of it.
 
 ## Platform support

@@ -56,3 +56,18 @@ The README's "Re-read at `main` `dc332f9`" paragraph was written from the job co
 ## Reader trial round 1 (Sonnet, README only, 2026-12-26)
 
 Verified against the README text and the jobs lists, kept: (1) line 63 said macOS is killed with SIGKILL and then that it hangs: fixed. (2) "no conformance controls job for macos-15-intel" next to a macos-15-intel hang looked contradictory: the hang was seen in macos-hang-hunt.yml, not ci.yml: fixed. (3) fatal-write, Miri, flush-merge and EFAULT claims had no test or job named: fixed or stated as absent. Not fixed, still open: the README does not explain `pool_pages`, `alias`, the `ptr` contract, the `flush` return type, Send/Sync, or what Windows does about blocked signals (not read by me yet: src/sys/windows.rs); crates.io status is not stated. Rejected as not a gap: the reader thought 2026-12-26 was in the future (it is today per `date -u`); 23 of 23 versus 22 plus 1 cancelled is explained in the text by attempt.
+
+### Round 1 verified count (reader raw = 59 items, by the report's headings)
+
+| Heading | raw | real, fixed | real, open | not a gap | duplicate | guess, open |
+|---|---|---|---|---|---|---|
+| 1 could not work out | 8 | 0 | 8 | 0 | 0 | 0 |
+| 2 sounds proven, nothing to check | 11 | 4 | 4 | 3 | 0 | 0 |
+| 3 disagreements or double readings | 15 | 3 | 4 | 7 | 1 | 0 |
+| 4 could not interpret | 11 | 0 | 2 | 7 | 1 | 1 |
+| 5 platforms trusted | 0 items | | | | | |
+| 6 future or unmeasured | 14 | 0 | 0 | 11 | 3 | 0 |
+| total | 59 | 7 | 18 | 28 | 5 | 1 |
+
+7 + 18 + 28 + 5 + 1 = 59. After the "Using Region" section (commit following 20bf04e) 7 of the 18 open items are answered from the source: pool_pages (`src/region.rs:313`, formula `:335`), alias (`:316-318`, `Error::NoAlias` `:19`), the ptr contract (`:320-324`, alignment check `:331-333`), the flush return type (`:620`, `Vec<Range>`; `Range { offset, len }` in `src/range.rs:4-7`), Error variants (`:14-30`, five), Send and Sync (`:309-310`; flush takes `&mut self`), Windows (vectored exception handler `src/sys/windows.rs:53`; `fault_signals_blocked` is `#[cfg(unix)]` `:285`), crates.io (API: newest 0.1.41; control serde 1.0.230), and overhead (DESIGN "Performance targets" and `benches/perf.rs`, no CI result). That is 9 items for 7 classified rows because two rows each carried two questions (Error variants with the flush return type; overhead is row 1 and a duplicate in 6). Still open: byte-exact and Scanner claims without a cited test, the TESTED definition (cases not listed), ASan run id in its sentence, "partial" undefined, the Harness column meaning, 113 vs 118 test counts, and the terms "conformance controls" and "typed skip". Trend to compare in round 2: real-open 18 now, raw 59.
+
