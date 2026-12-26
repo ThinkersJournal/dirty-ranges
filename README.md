@@ -20,6 +20,17 @@ is safe code with no OS dependency. The design is in [`docs/DESIGN.md`](docs/DES
   writing nothing.
 - `Region::disarm`, `armed_pages`, `page_size`; `fault_signals_blocked()` (Unix); `Scanner`, `diff`, `coalesce`.
 
+## Using `Region` (read from the source, `src/region.rs`)
+
+- `Region::arm` is `unsafe`. `ptr..ptr+len` must be a live mapping that stays valid until the `Region` is dropped; `ptr` and `len` must be whole OS pages, otherwise it returns `Error::Misaligned` (test `a_misaligned_pointer_is_refused`). Nothing may `read()`/`recv()` from the OS into it while armed. The memory is whatever mapping you give it (the conformance tests use a file mapping); other kinds are untested here.
+- `pool_pages` is the number of page-sized buffers you give the region for baselines: it tracks `min(len / page, pool_pages / 2)` pages (two buffers per page). Pages beyond that stay writable and untracked and you scan them yourself; `armed_pages()` says how many are tracked (test `a_small_pool_arms_only_what_it_can_hold_and_leaves_the_rest_writable`).
+- `alias` is a second, writable mapping of the same bytes at another address, supplied by you; only `apply_remote` needs it, and without one it returns `Error::NoAlias`.
+- `flush()` returns `Vec<Range>` (`Range { offset, len }`); `flush_into(&mut Vec<Range>)` appends instead. `Error` has five variants: `Misaligned`, `RegistryFull`, `NoAlias`, `OutOfRegion`, `Os`.
+- `Region` is `Send` and `Sync`; `flush` takes `&mut self`, so there is one flusher at a time while other threads write (test `stores_racing_the_flush_window_are_never_lost`).
+- Windows uses a vectored exception handler (`src/sys/windows.rs`), not signals; `fault_signals_blocked()` exists only on Unix, and no Windows analogue of a blocked fault signal was tested.
+- Overhead: no numbers are published here. A benchmark exists (`benches/perf.rs`, `cargo bench`); no CI workflow runs it, so no result is cited.
+- crates.io: `dirty-ranges` 0.1.41 is the newest published version (crates.io API read 2026-12-26; control: the same call returned `serde` 1.0.230). This repository is ahead of it.
+
 ## Platform support
 
 A platform is **TESTED** only when this crate itself passes the trap-conformance cases in our CI on it.
