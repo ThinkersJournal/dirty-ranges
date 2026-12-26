@@ -71,3 +71,19 @@ Verified against the README text and the jobs lists, kept: (1) line 63 said macO
 
 7 + 18 + 28 + 5 + 1 = 59. After the "Using Region" section (commit following 20bf04e) 8 of the 18 open items are answered from the source: heading 1 (7 of 8): pool_pages (`src/region.rs:313`, formula `:335`), alias (`:316-318`, `Error::NoAlias` `:19`), the ptr contract (`:320-324`, alignment check `:331-333`), the flush return type and the Error variants as one item (`:620` `Vec<Range>`, `Range { offset, len }` in `src/range.rs:4-7`; five variants `:14-30`), Send and Sync (`:309-310`; flush takes `&mut self`), overhead (DESIGN "Performance targets" and `benches/perf.rs`, no CI result), crates.io (API: newest 0.1.41; control serde 1.0.230); heading 3 (1 of 4): arm versus Windows (vectored exception handler `src/sys/windows.rs:53`; `fault_signals_blocked` is `#[cfg(unix)]` `:285`). Not answered from heading 1: how `Scanner`, `diff` and `coalesce` are used. Still open (10 of 18): the Scanner/diff/coalesce usage, byte-exact and Scanner claims without a cited test, the TESTED definition (cases not listed), ASan run id in its sentence, "partial" undefined, the Harness column meaning, 113 vs 118 test counts, and the terms "conformance controls" and "typed skip". Trend to compare in round 2: real-open 18 before these answers, 10 after; raw 59.
 
+## Reader trial round 2 (fresh Sonnet, README only, 2026-12-26, README at ec2855c)
+
+Raw 48 items by the report's headings. Verified: real-fixed 0 (round 2 raised none of round 1's seven fixed items) + real-open 19 + not-a-gap 26 + duplicate 2 + guess-open 1 = 48.
+
+| Heading | raw | real, open | not a gap | duplicate | guess, open |
+|---|---|---|---|---|---|
+| 1 could not work out | 8 | 4 (ptr type, alias creation, pool sizing, Scanner/diff/coalesce usage) | 4 | 0 | 0 |
+| 2 nothing to check | 10 | 6 (byte-exact, Scanner no-OS, Send/Sync evidence, 65th-arm mutation run, pkgin 2 of 5, TESTED definition) | 4 | 0 | 0 |
+| 3 double readings | 10 | 5 (Harness cell "still fatal", Harness column meaning, 64 KiB suites differ, "partial", which version is described) | 5 | 0 | 0 |
+| 4 could not interpret | 11 | 4 (spike/conformance controls/hang-hunt, typed skip, why two buffers, "handler's message") | 5 | 1 | 1 (TCG, -cpu) |
+| 5 platforms | 0 | | | | |
+| 6 future or guess | 9 | 0 | 8 | 1 | 0 |
+| total | 48 | 19 | 26 | 2 | 1 |
+
+Trend: real-open 18 (round 1) -> 10 left after the round-1 answers -> 19 in round 2 (raw 59 -> 48). Of the 19, 9 are carried from the 10 still open after round 1 (Scanner/diff usage, byte-exact, Scanner no-OS, TESTED definition, "partial", Harness column, 64 KiB suites, conformance-controls term, typed skip); 10 are new, and most of the new ones are questions the new "Using Region" section made askable. After this round's edits (commit following ec2855c) four of the new ones are answered from source: ptr/signature (`src/region.rs:325-330`), two buffers (`:107`, reason not read), alias creation (unit tests, `:1025`), the handler's message (`src/sys/unix.rs:186`), and which version is described (head 0.1.65). Not a convergence yet: round 3 needed.
+
