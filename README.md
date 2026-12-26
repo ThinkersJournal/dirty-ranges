@@ -54,7 +54,7 @@ and are listed as UNVERIFIED-by-Miri in `docs/DESIGN.md`. The BSD jobs (`bsd.yml
 
 macOS CI note: in that same run the `conformance controls (macos-latest)` job failed once, in the control
 `flush_without_reprotect_loses_updates_control` (a test that deliberately breaks the crate; the child process
-hung). The same job passed on the runs before it (`51af928`, `11665fc`). Not yet investigated.
+hung). The same job passed on the runs before it (`51af928`, `11665fc`). It has recurred since, and a similar hang of a control child is recorded on `macos-15-intel` (`controls::errno_restore_control`): ROADMAP rows 14 and 28 and issue #55. The cause is UNKNOWN and #55 is open.
 
 ## Known limits
 
