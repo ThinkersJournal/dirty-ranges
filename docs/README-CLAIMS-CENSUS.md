@@ -52,3 +52,7 @@ Gaps to ticket (known-bad each): #2 no-OS half, #10 armed_pages, #14 current-mai
 ## README agrees with the census (checked 2026-12-26)
 
 The README's "Re-read at `main` `dc332f9`" paragraph was written from the job counts above and checked against them by hand: ci.yml 51471498301 attempt 2 = 23 of 23; bsd.yml 51471497664 = 3 of 3; qemu-64k.yml 51899938286 = 118 tests, 0 failed; sanitizers.yml 51772060838 = ASan success. Named check: the `gh run view --json jobs` counts in this file; there is no automated check that README run ids match CI.
+
+## Reader trial round 1 (Sonnet, README only, 2026-12-26)
+
+Verified against the README text and the jobs lists, kept: (1) line 63 said macOS is killed with SIGKILL and then that it hangs: fixed. (2) "no conformance controls job for macos-15-intel" next to a macos-15-intel hang looked contradictory: the hang was seen in macos-hang-hunt.yml, not ci.yml: fixed. (3) fatal-write, Miri, flush-merge and EFAULT claims had no test or job named: fixed or stated as absent. Not fixed, still open: the README does not explain `pool_pages`, `alias`, the `ptr` contract, the `flush` return type, Send/Sync, or what Windows does about blocked signals (not read by me yet: src/sys/windows.rs); crates.io status is not stated. Rejected as not a gap: the reader thought 2026-12-26 was in the future (it is today per `date -u`); 23 of 23 versus 22 plus 1 cancelled is explained in the text by attempt.
