@@ -51,5 +51,5 @@ jobs:
           echo "variant: blocked-signal test $VARIANT; rounds $ROUNDS"
           for i in $(seq 1 "$ROUNDS"); do
             echo "=== round $i ($VARIANT) ==="
-            cargo test --test conformance --test conformance_children --test conformance_alloc --test startup_with_dummy --test startup_no_dummy -- --nocapture $skip || { echo "FAILED in round $i"; exit 1; }
+            cargo test --test conformance --test conformance_children --test conformance_alloc --test startup_with_dummy --test startup_no_dummy --no-fail-fast -- --nocapture $skip || { echo "FAILED in round $i"; exit 1; }
           done

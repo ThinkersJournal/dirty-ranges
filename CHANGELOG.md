@@ -11,7 +11,7 @@
 
 - Test only. `Mapped::new` and `Mapped::arm` print a `MASK AT <step> row 28` line (steps: new entry, after open, after set_len, after map, arm entry) when the test thread blocks SIGSEGV or SIGBUS, to read at which step an intel test thread's mask becomes blocked. At arm entry it also reads the mask three times (`pthread_sigmask`, `sigprocmask`, `pthread_sigmask`) and prints all three.
 
-- Test only. Two experiment binaries, `tests/startup_with_dummy.rs` and `tests/startup_no_dummy.rs`, run the same six arm tests with and without a dummy test that sorts first, to read whether the macOS intel arm refusal depends on being among the first tests of a process (ROADMAP row 28). Not breaking. `macos-hang-hunt.yml` also runs them. It never unblocks. Not breaking.
+- Test only. Two experiment binaries, `tests/startup_with_dummy.rs` and `tests/startup_no_dummy.rs`, run the same six arm tests with and without a dummy test that sorts first, to read whether the macOS intel arm refusal depends on being among the first tests of a process (ROADMAP row 28). Not breaking. `macos-hang-hunt.yml` also runs them. It never unblocks. Not breaking. The hunt workflow passes `--no-fail-fast`, so every binary runs every round (cargo otherwise stops at the first failing binary and runs targets in name order, not flag order).
 
 ## 0.1.65
 
