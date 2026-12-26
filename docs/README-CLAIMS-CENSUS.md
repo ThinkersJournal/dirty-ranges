@@ -32,3 +32,10 @@ Backing = a test name, a CI job, or a named reason. "GAP" = no test or named rea
 | 27 | At most 64 regions, 65th returns RegistryFull, freed slot reusable (64-66) | the_sixty_fifth_region_is_refused_and_a_freed_slot_is_reusable; mutation checked | tested |
 
 Gaps to ticket (known-bad each): #2 no-OS half, #10 armed_pages, #14 current-main macOS read, #23 stale note, #26 merge efault test, rows 13/15-17/21 re-read at current main.
+
+## Re-read at main dc332f9 (gaps c and f), read 2026-12-26T02:57Z
+
+- `ci.yml` run 51471498301 (push, 2026-12-24T00:17Z): 26 jobs; 25 success, 1 cancelled (`conformance controls (macos-latest)`, no failing step; runner class, not a result). Green: `test` on macos-15-intel, macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, i686 linux, i686 windows, linux x86_64 musl, linux aarch64 musl, tmpfs, freebsd, openbsd, netbsd; miri; conformance controls on ubuntu and windows. There is no `conformance controls` job for macos-15-intel in that run.
+- `bsd.yml` run 51471497664 on dc332f9: success. `sanitizers.yml` run 51772060838 (schedule, 2026-12-25) on dc332f9: success; per-sanitizer jobs not itemised here.
+- `qemu-64k.yml` runs only on PRs touching its own files and by dispatch; its latest run on record is 40166074438 (2026-10-25, PR branch ci/qemu-64k-pages, success). The 64 KiB row has therefore NOT been re-run at current main: stays an old ref.
+- The macOS rows' cited run (39287647738 at cf67413) is superseded for `test`; the macos-latest `conformance controls` job has no completed result at dc332f9 (cancelled).
