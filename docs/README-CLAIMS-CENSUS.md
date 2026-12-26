@@ -93,3 +93,16 @@ Raw 56 = real-fixed 0 + real-open 34 + not-a-gap 17 + duplicate 4 + guess 1 (0+3
 Real-open item numbers (reader's numbering): 1, 2, 3, 6, 7, 8, 9, 11, 12, 13, 16, 17, 19, 20, 21, 22, 28, 29, 30, 32, 33, 35, 37, 38, 40, 41, 43, 44, 45, 47, 48, 50, 52, 53.
 Not a gap: 4, 10, 14, 15, 18, 23, 24, 25, 26, 31, 36, 39, 42, 46, 49, 54, 56. Duplicates: 5 (of 3), 27 (of 5), 51 (of 41), 55 (jargon, earlier rounds). Guess: 34.
 Trend, real-open: 18 (raw 59), 19 (raw 48), 34 (raw 56). NOT converging: the answers added in 1ec157d (Scanner/diff usage, pool sizing, terms) raised new questions (what `base` means, whether `Scanner::new` copies, `Error` variant meanings, MSRV and dependencies, `fault_signals_blocked` semantics). Two are errors of mine: "in that same run" in the macOS note now points at the wrong run, and the 64 KiB row and the `dc332f9` line give different kernels and executable counts without saying why. Edits after this round are untrialled.
+
+**Round 3 stopped (PM decision via pm-ants): stopped at 3 rounds, not converged. The real-open count rose (18, 19, 34) because each answer raised new questions; one reader per round; the edits below were not re-read by any reader.**
+
+Fixed after round 3 (defects of mine): the macOS note named "that same run" wrongly, now run 39287647738 attempt 1, job 118179352523 (attempts 2 to 6 passed, so the run reads success; checked by `gh api .../attempts/N/jobs`); 64 KiB row (run 40165909272, job 121086781674, kernel 7.0.0-38, 5 executables, 113 tests) versus the `dc332f9` read (job 160460836739, kernel 7.0.0-56, 7 executables, 118 tests): the workflow installs the newest 64k kernel when it runs (`fetch-kernel.sh:10`), and `conformance_registry` and `conformance_tmpfs` came after #45.
+
+Triage of the 34 real-open (reader numbering):
+
+| Theme | Items | Disposition |
+|---|---|---|
+| Answerable in one sentence from source | 7 (offsets), 16 (odd pool rounds down), 19 (Error variants, std Error), 20 (Scanner copies), 21 (`base`), 35 (MSRV, dependencies), 40 (`fault_signals_blocked`), 3 (ROADMAP link) | fixed in README, file:line cited |
+| Needs a run or a measurement | 29 (which skips ran where), 38 (`macos-26-arm64` vs `macos-latest`), 41 (JVM/Go chaining), 44 (map-count defaults), 45 (262144 vs 1,048,576 by image date), 52 (concurrency guarantee in prose), 53 (async-signal-safety) | not fixed; each stays a README gap until a run or a DESIGN read answers it |
+| Out of scope for a measurements README | 1, 2, 6, 8, 9, 13, 17, 22, 50 | a quick start, signatures and rationale belong in docs.rs/DESIGN; README says what was measured |
+| Evidence wording, not yet answered | 11, 12, 28, 30, 33, 37, 43, 47, 48, 32 (partly fixed above) | left open; edits stay untrialled |
