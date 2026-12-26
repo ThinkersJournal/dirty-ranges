@@ -48,3 +48,7 @@ Gaps to ticket (known-bad each): #2 no-OS half, #10 armed_pages, #14 current-mai
 ## 64 KiB job contents (run 51899938286, job 160460836739)
 
 7 test executables built for aarch64-unknown-linux-musl and run in the QEMU guest: conformance (7 tests), conformance_alloc (1), conformance_children (6), conformance_map_count (3), conformance_registry (1), conformance_tmpfs (2), the lib unit tests (98): 118 tests, 118 passed, 0 failed (read from the log's per-executable `test result` lines). `a_write_from_a_thread_that_blocks_the_fault_signals_is_fatal` is among the 6 children tests and passed.
+
+## README agrees with the census (checked 2026-12-26)
+
+The README's "Re-read at `main` `dc332f9`" paragraph was written from the job counts above and checked against them by hand: ci.yml 51471498301 attempt 2 = 23 of 23; bsd.yml 51471497664 = 3 of 3; qemu-64k.yml 51899938286 = 118 tests, 0 failed; sanitizers.yml 51772060838 = ASan success. Named check: the `gh run view --json jobs` counts in this file; there is no automated check that README run ids match CI.

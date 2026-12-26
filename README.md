@@ -27,6 +27,8 @@ A platform is **TESTED** only when this crate itself passes the trap-conformance
 "This crate" is our own CI: run 39287647738 on `main` at `cf67413` (2026-10-19), jobs `test` and
 `conformance controls` on GitHub-hosted `ubuntu-latest`, `windows-latest` and `macos-latest`.
 
+**Re-read at `main` `dc332f9` (2026-12-26), from each run's jobs list:** `ci.yml` run 51471498301, attempt 2: 23 jobs, 23 success (`test` on `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`, `windows-11-arm`, `macos-latest`, `macos-15-intel`, x86_64 and aarch64 musl, both i686 targets, and `conformance controls` on `ubuntu-latest`, `windows-latest` and `macos-latest`; attempt 1 had 22 success and 1 cancelled, `conformance controls (macos-latest)`, which passed on the rerun, one sample). `bsd.yml` run 51471497664: FreeBSD, OpenBSD and NetBSD 3 of 3 success. `qemu-64k.yml` run 51899938286: 7 test executables, 118 tests, 0 failed, kernel `7.0.0-56-generic-64k`, `getconf PAGESIZE = 65536`. `sanitizers.yml` run 51772060838: AddressSanitizer success. The runs named in the rows below are the earlier runs that first showed each row; a row's TESTED label stands on the current read above, not on the older run alone. There is no `conformance controls` job for `macos-15-intel`.
+
 | Platform | Harness result | This crate |
 |---|---|---|
 | Linux x86_64, glibc | PASS | **TESTED** (CI) |
@@ -50,7 +52,7 @@ Mapped file on tmpfs (Linux): **TESTED** (CI `test-tmpfs`: the whole suite with 
 
 Also UNVERIFIED: coexistence with real JVM or Go signal handlers. AddressSanitizer on Linux x86-64 is TESTED (`sanitizers.yml`: the suite passes with ASan's handler at the end of the chain); ThreadSanitizer is NOT run in CI (no job): `sanitizers.yml` says it would report the handler's page copy as a data race and that the reports are inherent to the design, but no run of ours is cited for that, so it is UNVERIFIED here.
 Miri runs in CI on the safe modules (`diff`, `range`, `scan`, `page_state`); the unsafe paths cannot run under it
-and are listed as UNVERIFIED-by-Miri in `docs/DESIGN.md`. The BSD jobs (`bsd.yml`) were green for FreeBSD, OpenBSD and NetBSD in the run above (VMs, x86-64 only; run on `main`).
+and are listed as UNVERIFIED-by-Miri in `docs/DESIGN.md`. The BSD jobs (`bsd.yml`) were green for FreeBSD, OpenBSD and NetBSD in run 39381482015 and again at `dc332f9` (run 51471497664; VMs, x86-64 only; run on `main`).
 
 macOS CI note: in that same run the `conformance controls (macos-latest)` job failed once, in the control
 `flush_without_reprotect_loses_updates_control` (a test that deliberately breaks the crate; the child process
