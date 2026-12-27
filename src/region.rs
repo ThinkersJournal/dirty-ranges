@@ -945,6 +945,15 @@ mod tests {
     }
 
     #[test]
+    fn armed_pages_is_the_smaller_of_the_pages_and_half_the_pool() {
+        let m = Map::new(4);
+        assert_eq!(m.arm(16).armed_pages(), 4); // pool holds more than the region: every page
+        assert_eq!(m.arm(8).armed_pages(), 4); // exactly enough
+        assert_eq!(m.arm(6).armed_pages(), 3); // pool-limited
+        assert_eq!(m.arm(1).armed_pages(), 0); // not enough for one page
+    }
+
+    #[test]
     fn dropping_a_region_makes_its_pages_writable_again() {
         let m = Map::new(2);
         let region = m.arm(4);
