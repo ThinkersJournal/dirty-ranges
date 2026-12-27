@@ -225,6 +225,76 @@ fn stores_racing_the_flush_window_are_never_lost() {
     assert!(flushes > 60, "only {flushes} flushes raced the writers");
 }
 
+/// Row 35: like `hammer_the_flush_window`, but every store is 8 bytes wide and straddles a page boundary, so each
+/// one faults on two pages. `tracked_pages` is how many pages from the start the region tracks; the straddled
+/// boundary sits at the end of page 2, so a region of 4 pages tracks both sides and one of 2 pages tracks only one.
+/// Returns whether every byte that holds the round's value was reported by the time the writers had finished.
+fn hammer_straddling_stores(rounds: u8, round_length: Duration, tracked_pages: usize) -> bool {
+    let m = Arc::new(Mapped::new(6));
+    let page = m.page;
+    let mut region = unsafe { dirty_ranges::Region::arm(m.base, tracked_pages * page, 16, None) }
+        .expect("arm failed");
+    // Two boundaries, each crossed by an 8-byte store that starts 4 bytes before it.
+    let starts = [3 * page - 4, 4 * page - 4];
+    for round in 1..=rounds {
+        let writers: Vec<_> = (0..4usize)
+            .map(|t| {
+                let m = m.clone();
+                std::thread::spawn(move || {
+                    let value = u64::from_ne_bytes([round; 8]);
+                    let until = Instant::now() + round_length;
+                    let mut i = t;
+                    while Instant::now() < until {
+                        let at = starts[i % starts.len()];
+                        // SAFETY: `at..at + 8` lies inside the mapping; the pointer is deliberately unaligned.
+                        unsafe { m.base.add(at).cast::<u64>().write_unaligned(value) };
+                        std::sync::atomic::compiler_fence(Ordering::SeqCst);
+                        i += 1;
+                    }
+                })
+            })
+            .collect();
+        let mut covered = vec![false; m.len];
+        let mark = |covered: &mut Vec<bool>, ranges: Vec<Range>| {
+            for r in ranges {
+                covered[r.offset..r.offset + r.len].fill(true);
+            }
+        };
+        while !writers.iter().all(|w| w.is_finished()) {
+            mark(&mut covered, region.flush());
+        }
+        for w in writers {
+            w.join().unwrap();
+        }
+        mark(&mut covered, region.flush());
+        for (offset, &byte) in m.live().iter().enumerate() {
+            if byte == round && !covered[offset] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn straddling_multi_byte_stores_are_never_lost_across_the_flush_window() {
+    // Region covers 5 of 6 pages, so both straddled boundaries (ends of pages 2 and 3) are inside it.
+    assert!(
+        hammer_straddling_stores(30, Duration::from_millis(5), 5),
+        "a byte of an 8-byte store that crossed a page boundary was never reported"
+    );
+}
+
+/// Control for the test above: with a region that stops before the second straddled boundary's far side, the same
+/// check must fail, so a pass above is not the check being unable to see a missing page.
+#[test]
+fn the_straddling_check_can_see_a_page_that_is_not_tracked() {
+    assert!(
+        !hammer_straddling_stores(3, Duration::from_millis(5), 3),
+        "the check passed with a page of the stores outside the tracked region"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn faults_inside_a_libc_file_lock_do_not_deadlock() {
