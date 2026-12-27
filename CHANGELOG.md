@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Docs only. The crate-level rustdoc no longer says "first real release pending", and now says that `Region` traps page faults on Unix and Windows and points to the README table for what is tested. The crate page of 0.0.9 through 0.1.41 said "Windows is not implemented yet" although those versions contain `src/sys/windows.rs` (`VirtualProtect` and a vectored exception handler); that wording was incorrect.
+- Docs only. The crate-level rustdoc no longer says "first real release pending", and now says that `Region` traps page faults on Unix and Windows and points to the README table for what is tested. The crate page of 0.1.0 through 0.1.41 said "first real release pending" and "Windows is not implemented yet"; the first was incorrect because those are published releases, and the second was incorrect for 0.0.9 through 0.1.41, which contain `src/sys/windows.rs` (`VirtualProtect` and a vectored exception handler). The earlier 0.0.x pages said the first sentence before any 0.1 release; whether that was true then is not claimed.
 
 ## 0.1.66 - 2026-12-27 (allocated by pm-assist; docs and tests, not breaking)
 
