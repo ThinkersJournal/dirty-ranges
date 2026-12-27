@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Docs only. The crate-level rustdoc said "first real release pending" and "Windows is not implemented yet"; both were incorrect (0.1.41 is on crates.io, and `src/sys/windows.rs` implements trapping with `VirtualProtect` and a vectored exception handler). The earlier wording was incorrect; it now says that `Region` traps page faults on Unix and Windows and points to the README table for what is tested.
+- Docs only. The crate-level rustdoc no longer says "first real release pending", and now says that `Region` traps page faults on Unix and Windows and points to the README table for what is tested. The crate page of 0.0.9 through 0.1.41 said "Windows is not implemented yet" although those versions contain `src/sys/windows.rs` (`VirtualProtect` and a vectored exception handler); that wording was incorrect.
 
 ## 0.1.66 - 2026-12-27 (allocated by pm-assist; docs and tests, not breaking)
 

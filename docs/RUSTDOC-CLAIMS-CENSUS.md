@@ -7,8 +7,8 @@ Everything else in those comments is NOT CHECKED, not "fine".
 
 | Claim (where) | Result | Evidence |
 |---|---|---|
-| "first real release pending" (`src/lib.rs:2`) | WRONG, fixed | crates.io lists `dirty-ranges` 0.1.41 (read earlier this session; the repository head is newer) |
-| "Windows is not implemented yet" (`src/lib.rs:5`) | WRONG, fixed | `src/sys/windows.rs` exists: `VirtualProtect` plus a vectored exception handler; the README table lists Windows with its CI runs |
+| "first real release pending" (`src/lib.rs:2`) | CHANGED (whether it was ever false is a judgement) | present in the published `.crate` files of 0.0.5, 0.0.9, 0.1.0, 0.1.1, 0.1.2, 0.1.20, 0.1.29 and 0.1.41 (0.0.0 has no `src` files); crates.io lists 9 versions, 0.1.41 newest (read 2026-12-27; control: serde max 1.0.230) |
+| "Windows is not implemented yet" (`src/lib.rs:5`) | WRONG in 0.0.9 to 0.1.41, fixed | each of those 7 published `.crate` files has `src/sys/windows.rs` (98-99 lines, `VirtualProtect` x3, `AddVectoredExceptionHandler` x2) and the sentence; 0.0.5 has no `windows.rs`, so it was true there. Whether trapping worked on Windows in those versions was not tested |
 | `diff` panics if the slices differ in length (`src/diff.rs:10-12`) | CHECKED | `diff.rs:17` asserts equal lengths; test `different_lengths_panic` expects the message |
 | `PageState` methods are single atomic operations that never allocate, lock or spin (`src/page_state.rs:11`) | CHECKED for "single atomic operation" and "no spin" | every transition is one `compare_exchange` (`page_state.rs:60-102`); the only `loop`/`while`/`spin` hit in the file is this comment. Allocation and locking not searched for |
 | `Region::disarm` reports whether the pages were unprotected (`src/region.rs:606`) | CHECKED | returns `Error::Os` when `sys::protect` fails (`region.rs:612-613`) |
