@@ -58,7 +58,7 @@ fn a_fault_outside_every_region_reaches_the_handler_installed_before_ours() {
     // SAFETY: a zeroed `sigaction` with a handler, an empty mask and SA_SIGINFO is a valid argument.
     unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = earlier_handler as usize;
+        sa.sa_sigaction = earlier_handler as *const () as usize;
         sa.sa_flags = libc::SA_SIGINFO;
         libc::sigemptyset(&mut sa.sa_mask);
         assert_eq!(libc::sigaction(libc::SIGSEGV, &sa, std::ptr::null_mut()), 0);
