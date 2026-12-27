@@ -5,6 +5,7 @@
 - Test only. New `tests/conformance_chain.rs` (Unix): a handler installed before the first `Region::arm` still runs for a fault outside every region, and the region keeps tracking afterwards. Known-bad: with the `chain` call removed the test exits 3 and names itself. Run on Linux x86_64 under WSL; other targets come from CI. ROADMAP row 33.
 - Tooling and docs. New `tools/check-readme-runs.py`: checks the run and job ids the README cites exist on GitHub, that a cited commit matches the run's head SHA, and that the README's "Re-read" job counts equal the jobs lists. README now names the run beside three job ids that had none. Known-bad checks recorded in ROADMAP row 30; no Rust change.
 - Docs only. ROADMAP row 36 records a read of the Linux `signal-safety(7)` list: it names `write` and does not name `mprotect`. Whether `mprotect` is async-signal-safe on the other tested OSes is still NOT DONE, and no claim is made.
+- Docs only. ROADMAP row 35 records that the racing-store test stores single bytes, so the guarantee for a multi-byte value is untested and unclaimed.
 
 ## 0.1.66 - 2026-12-27 (allocated by pm-assist; docs and tests, not breaking)
 
