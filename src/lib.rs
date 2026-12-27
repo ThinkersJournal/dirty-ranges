@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Detect which byte ranges of a memory region changed (first real release pending).
+//! Detect which byte ranges of a memory region changed.
 //!
 //! The design is in `docs/DESIGN.md`. Safe core: range coalescing, the byte diff, the per-page state machine
-//! and scan mode over byte slices. On Unix, `Region` adds page-fault trapping; Windows is not implemented yet.
+//! and scan mode over byte slices. On Unix and Windows, `Region` adds page-fault trapping; the README table says which
+//! platforms are tested.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
